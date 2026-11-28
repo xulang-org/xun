@@ -28,6 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- 跨语言语义对齐（6 语言无损往返一致）：
+  - `!o` / `!x` / `!unix` 解码保留为 `Tagged`，确保 `encode(decode(src))` 无损往返，并统一通过 `unpack()` 与 `toNumber()` / `AsInt()` / `AsNumber()` 提取原生数值
+  - 字符串编码统一采用无损双引号转义（取消 `stripSurroundingQuotes` 剥离行为，结构敏感字符串加引号或 `!s`）
+  - 修复 Rust 解析器编译与对齐问题，补齐 `unpack()`、`Tagged::to_number()`、行尾 `#` 注释剥离与 `ms` 时长校验
+  - 补齐 Go `ParseDuration` `ms` 单位、`ParseSize` `PB`/`PiB` 单位、引号键名、多行块 chomp（`|-`/`|+`）及 `AsInt`/`AsNumber`/`Unpack`
+  - 补全根目录 `LICENSE`（MIT）、根目录 `Makefile` 统一测试入口与 GitHub Actions CI 工作流
 - README 新增 KDL（HCL 继任者）对比章节（9 维度横向对比）
 - docs/ 目录新增 RFC 索引（`docs/README.md`）和设计哲学摘要
 - `encode()` 在 6 个语言中保持**纯输出**：不自动加 `end`、不自动用内联对象（RFC Phase 1）
@@ -36,13 +42,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 | 语言    | RFC-0001 | RFC-0002 | 测试用例 |
 | :------ | :------- | :------- | :------- |
-| JavaScript | ✅ | ✅ | 86 tests, 0 fail |
-| Python     | ✅ | ✅ | 81 tests, 0 fail |
-| Go         | ✅ | ✅ | 51 tests, 0 fail |
+| JavaScript | ✅ | ✅ | 78 tests, 0 fail |
+| Python     | ✅ | ✅ | 73 tests, 0 fail |
+| Go         | ✅ | ✅ | 52 tests, 0 fail |
 | Rust       | ✅ | ✅ | 57 tests, 0 fail |
 | Java       | ✅ | ✅ | 58 tests, 0 fail |
 | C          | ✅ | ✅ | 43 tests, 0 fail |
-| **Total**  | **6/6** | **6/6** | **376 tests** |
+| **Total**  | **6/6** | **6/6** | **361 tests** |
 
 ## [0.1.5] — 2026-09-29
 

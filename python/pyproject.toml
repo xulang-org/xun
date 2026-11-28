@@ -10,5 +10,10 @@ readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
 
+[project.urls]
+Homepage = "https://github.com/xulang-org/xun"
+Repository = "https://github.com/xulang-org/xun"
+Issues = "https://github.com/xulang-org/xun/issues"
+
 [tool.setuptools.packages.find]
 where = ["src"]

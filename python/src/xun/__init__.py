@@ -462,7 +462,7 @@ class Parser:
                 )
             if self.is_list_item(l):
                 break
-            key, rest = _split_key(l.text, l.n, l.raw)
+            key, rest = _split_key(l.code, l.n, l.raw)
             if key in obj:
                 raise XunError(f"duplicate key '{key}' in dictionary", line=l.n, source_line=l.raw)
             self.i += 1

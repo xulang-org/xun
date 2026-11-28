@@ -97,8 +97,10 @@ custom_v: !sql SELECT * FROM users
   assert.equal(doc.str_empty, "");
   assert.equal(doc.num_int, 42);
   assert.equal(doc.num_float, 3.14159);
-  assert.equal(doc.num_hex, 0xdeadbeef);
-  assert.equal(doc.num_oct, 0o755);
+  assert.deepEqual(doc.num_hex, new Tagged("x", "DEAD_BEEF"));
+  assert.equal(doc.num_hex.toNumber(), 0xdeadbeef);
+  assert.deepEqual(doc.num_oct, new Tagged("o", "755"));
+  assert.equal(doc.num_oct.toNumber(), 0o755);
   assert.equal(doc.flag_t, true);
   assert.equal(doc.flag_f, false);
   assert.deepEqual(doc.date_v, new Tagged("d", "2026-08-14"));
@@ -107,7 +109,8 @@ custom_v: !sql SELECT * FROM users
   assert.deepEqual(doc.tz_v, new Tagged("tz", "Asia/Shanghai"));
   assert.deepEqual(doc.dur_v, new Tagged("du", "1d2h30m15s"));
   assert.deepEqual(doc.sz_v, new Tagged("sz", "10GiB"));
-  assert.equal(doc.unix_v, 1700000000);
+  assert.deepEqual(doc.unix_v, new Tagged("unix", "1700000000"));
+  assert.equal(doc.unix_v.toNumber(), 1700000000);
   assert.deepEqual(doc.ver_v, new Tagged("ver", "3.10.1"));
   assert.deepEqual(doc.uuid_v, new Tagged("uuid", "12345678-1234-5678-1234-567812345678"));
   assert.deepEqual(doc.ip4_v, new Tagged("ip", "127.0.0.1"));

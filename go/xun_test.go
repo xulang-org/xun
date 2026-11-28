@@ -40,8 +40,11 @@ func TestExample(t *testing.T) {
 		t.Fatalf("bind=%v", bind)
 	}
 	tls := server["tls"].(map[string]any)
-	if tls["mode"] != int64(0755) {
+	if tls["mode"] != (Tagged{Tag: "o", Value: "755"}) {
 		t.Fatalf("mode=%v", tls["mode"])
+	}
+	if modeVal, err := tls["mode"].(Tagged).AsInt(); err != nil || modeVal != 0755 {
+		t.Fatalf("mode AsInt=%v err=%v", modeVal, err)
 	}
 	ports := m["ports"].([]any)
 	if ports[0] != int64(80) || ports[2] != int64(8080) {
@@ -298,8 +301,11 @@ custom_v: !sql SELECT * FROM users
 	if m["str_plain"] != "hello world" || m["str_special"] != "!not_a_tag" || m["num_int"] != int64(42) {
 		t.Fatalf("basic mismatch: %v", m)
 	}
-	if m["num_hex"] != int64(0xDEADBEEF) || m["num_oct"] != int64(0755) {
+	if m["num_hex"] != (Tagged{Tag: "x", Value: "DEAD_BEEF"}) || m["num_oct"] != (Tagged{Tag: "o", Value: "755"}) {
 		t.Fatalf("hex/oct mismatch: %v", m)
+	}
+	if m["unix_v"] != (Tagged{Tag: "unix", Value: "1700000000"}) {
+		t.Fatalf("unix mismatch: %v", m["unix_v"])
 	}
 	if m["flag_t"] != true || m["flag_f"] != false {
 		t.Fatalf("bool mismatch: %v", m)
@@ -349,18 +355,17 @@ func TestExtremeIndentErrors(t *testing.T) {
 	}
 }
 
-func TestEncodeStripsSurroundingQuotes(t *testing.T) {
+func TestEncodeKeepsLiteralQuotes(t *testing.T) {
 	cases := []struct {
 		in   map[string]any
 		want string
 	}{
-		{map[string]any{"a": `"hello"`}, "a: hello\n"},
-		{map[string]any{"a": `""hello world""`}, "a: hello world\n"},
-		{map[string]any{"a": `""`}, "a:\n"},
-		{map[string]any{"a": `"!x"`}, "a: !s !x\n"},
+		{map[string]any{"a": `"hello"`}, "a: \"\\\"hello\\\"\"\n"},
+		{map[string]any{"a": `""`}, "a: \"\\\"\\\"\"\n"},
+		{map[string]any{"a": `"!x"`}, "a: \"\\\"!x\\\"\"\n"},
 		{map[string]any{"a": `"`}, "a: \"\\\"\"\n"},
 		{map[string]any{"a": `"unclosed`}, "a: \"\\\"unclosed\"\n"},
-		{map[string]any{"items": []any{`"a"`, `"b"`}}, "items:\n  - a\n  - b\n"},
+		{map[string]any{"items": []any{`"a"`, `"b"`}}, "items:\n  - \"\\\"a\\\"\"\n  - \"\\\"b\\\"\"\n"},
 		{map[string]any{"a": Tagged{Tag: "s", Value: `"keep"`}}, "a: !s \"keep\"\n"},
 	}
 	for _, c := range cases {
@@ -369,7 +374,16 @@ func TestEncodeStripsSurroundingQuotes(t *testing.T) {
 			t.Fatalf("encode error: %v", err)
 		}
 		if got != c.want {
-			t.Fatalf("quote strip mismatch:\n got: %q\nwant: %q", got, c.want)
+			t.Fatalf("quote mismatch:\n got: %q\nwant: %q", got, c.want)
+		}
+		if _, isTagged := c.in["a"].(Tagged); !isTagged {
+			doc, err := Decode(got)
+			if err != nil {
+				t.Fatalf("decode error: %v", err)
+			}
+			if !reflect.DeepEqual(doc, c.in) {
+				t.Fatalf("round-trip mismatch:\n got: %#v\nwant: %#v", doc, c.in)
+			}
 		}
 	}
 }
@@ -387,7 +401,7 @@ func TestEncodeNumericLookingStrings(t *testing.T) {
 		{map[string]any{"a": "0b10"}, "a: !s 0b10\n"},
 		{map[string]any{"a": "0o755"}, "a: !s 0o755\n"},
 		{map[string]any{"a": "Infinity"}, "a: !s Infinity\n"},
-		{map[string]any{"a": `"8080"`}, "a: !s 8080\n"},
+		{map[string]any{"a": `"8080"`}, "a: \"\\\"8080\\\"\"\n"},
 		{map[string]any{"a": "123 "}, "a: !s \"123 \"\n"},
 		{map[string]any{"items": []any{"80", "443"}}, "items:\n  - !s 80\n  - !s 443\n"},
 		{map[string]any{"a": 123}, "a: !i 123\n"},
@@ -691,9 +705,9 @@ func TestExtremeSpecialsQuotesLists(t *testing.T) {
 		{map[string]any{"a": "!x"}, "a: !s !x\n"},
 		{map[string]any{"a": "[]"}, "a: !s []\n"},
 		{map[string]any{"a": "{}"}, "a: !s {}\n"},
-		{map[string]any{"a": "|foo"}, "a: !s |foo\n"},
-		{map[string]any{"a": "|"}, "a: !s |\n"},
-		{map[string]any{"a": `"8080"`}, "a: !s 8080\n"},
+		{map[string]any{"a": "|foo"}, "a: !s \"|foo\"\n"},
+		{map[string]any{"a": "|"}, "a: !s \"|\"\n"},
+		{map[string]any{"a": `"8080"`}, "a: \"\\\"8080\\\"\"\n"},
 		{map[string]any{"a": 0}, "a: !i 0\n"},
 		{map[string]any{"a": 123}, "a: !i 123\n"},
 		{map[string]any{"a": -7}, "a: !i -7\n"},
@@ -1039,7 +1053,7 @@ func TestRFC0002_InlineObjectWithTaggedValues(t *testing.T) {
 	if item["port"] != int64(8080) {
 		t.Fatalf("port=%v", item["port"])
 	}
-	if item["mode"] != int64(0o755) {
+	if item["mode"] != (Tagged{Tag: "o", Value: "755"}) {
 		t.Fatalf("mode=%v (%T)", item["mode"], item["mode"])
 	}
 	color := item["color"].([]byte)
@@ -1252,7 +1266,7 @@ func TestRFC0002_InlineObjectWithComplexTaggedValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	item := doc.(map[string]any)["cfg"].([]any)[0].(map[string]any)
-	if item["hex"] != int64(0xFF) {
+	if item["hex"] != (Tagged{Tag: "x", Value: "FF"}) {
 		t.Fatalf("hex=%v (%T)", item["hex"], item["hex"])
 	}
 	bytes, ok := item["bytes"].([]byte)
@@ -1261,5 +1275,82 @@ func TestRFC0002_InlineObjectWithComplexTaggedValues(t *testing.T) {
 	}
 	if item["when"] != (Tagged{Tag: "dt", Value: "2024-01-15T10:00:00Z"}) {
 		t.Fatalf("when=%v", item["when"])
+	}
+}
+
+func TestParityAdditions(t *testing.T) {
+	// ms duration & PB/PiB size
+	du, err := ParseDuration("500ms")
+	if err != nil || du != 500*time.Millisecond {
+		t.Fatalf("500ms=%v err=%v", du, err)
+	}
+	du2, err := ParseDuration("15s500ms")
+	if err != nil || du2 != 15500*time.Millisecond {
+		t.Fatalf("15s500ms=%v err=%v", du2, err)
+	}
+	szPB, err := ParseSize("2PB")
+	if err != nil || szPB != 2*1000*1000*1000*1000*1000 {
+		t.Fatalf("2PB=%v err=%v", szPB, err)
+	}
+	szPiB, err := ParseSize("1PiB")
+	if err != nil || szPiB != 1024*1024*1024*1024*1024 {
+		t.Fatalf("1PiB=%v err=%v", szPiB, err)
+	}
+	// !du 500ms decode + Unpack
+	doc, err := Decode("d: !du 500ms\nmode: !o 755\nh: !x DEAD_BEEF\nu: !unix 1700000000\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unpacked := Unpack(doc).(map[string]any)
+	if unpacked["d"] != 500*time.Millisecond || unpacked["mode"] != int64(0755) || unpacked["h"] != int64(0xDEADBEEF) || unpacked["u"] != int64(1700000000) {
+		t.Fatalf("unpacked=%#v", unpacked)
+	}
+	m := doc.(map[string]any)
+	if n, err := m["mode"].(Tagged).AsNumber(); err != nil || n != float64(0755) {
+		t.Fatalf("AsNumber=%v err=%v", n, err)
+	}
+	// Quoted keys & key validation
+	qdoc, err := Decode("\"a: b\": 1\n\"my key\":\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	qm := qdoc.(map[string]any)
+	if qm["a: b"] != "1" || qm["my key"] != "" {
+		t.Fatalf("quoted keys=%#v", qm)
+	}
+	if _, err := Decode("a:: 1\n"); err == nil {
+		t.Fatal("expected trailing colon in key error")
+	}
+	// Multiline chomp & closer trailing comment
+	mdoc, err := Decode("a: |-\n  x\n\n|\nb: |+\n  x\n|\nc: |\n  keep # me\n| # comment\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mm := mdoc.(map[string]any)
+	if mm["a"] != "x" || mm["b"] != "x\n" || mm["c"] != "keep # me" {
+		t.Fatalf("multiline chomp=%#v", mm)
+	}
+	// end with trailing comment & inline dict continuation with comment
+	edoc, err := Decode("srv:\n  host: a\nend srv # done\nlist:\n  - a: 1 # c1\n    b: 2 # c2\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	em := edoc.(map[string]any)
+	item := em["list"].([]any)[0].(map[string]any)
+	if item["a"] != "1" || item["b"] != "2" {
+		t.Fatalf("inline dict comment=%#v", item)
+	}
+	// Structure-like strings quote & round-trip
+	sIn := map[string]any{"a": "hello: world", "b": "#hash", "c": "foo # bar"}
+	enc, err := Encode(sIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec, err := Decode(enc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(dec, sIn) {
+		t.Fatalf("structure-like string round-trip: got %#v want %#v", dec, sIn)
 	}
 }

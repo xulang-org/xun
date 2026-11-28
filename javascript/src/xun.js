@@ -390,7 +390,7 @@ class Parser {
         throw new XunError(`invalid indent jump from ${keyIndent} to ${l.indent}`, l.n, l.indent + 1, l.raw);
       }
       if (this.isListItem(l)) break;
-      const { key, rest } = splitKey(l.text, l.n, l.raw);
+      const { key, rest } = splitKey(l.code, l.n, l.raw);
       if (Object.prototype.hasOwnProperty.call(obj, key)) {
         throw new XunError(`duplicate key '${key}'`, l.n, 1, l.raw);
       }

@@ -153,16 +153,15 @@ test("extreme: syntactic specials still need !s", () => {
   assert.equal(encode({ a: "!x" }), "a: !s !x\n");
   assert.equal(encode({ a: "[]" }), "a: !s []\n");
   assert.equal(encode({ a: "{}" }), "a: !s {}\n");
-  assert.equal(encode({ a: "|foo" }), "a: !s |foo\n");
-  assert.equal(encode({ a: "|" }), "a: !s |\n");
+  assert.equal(encode({ a: "|foo" }), 'a: !s "|foo"\n');
+  assert.equal(encode({ a: "|" }), 'a: !s "|"\n');
 });
 
-test("extreme: quote stripping then numeric glyph still gets !s", () => {
-  assert.equal(encode({ a: '"8080"' }), "a: !s 8080\n");
-  assert.equal(encode({ a: '""3.10""' }), "a: !s 3.10\n");
-  assert.equal(encode({ a: '"0xFF"' }), "a: !s 0xFF\n");
-  assert.equal(encode({ a: '"Infinity"' }), "a: !s Infinity\n");
-  assert.equal(encode({ items: ['"80"', '"443"'] }), "items:\n  - !s 80\n  - !s 443\n");
+test("extreme: literal quotes preserved across round-trip", () => {
+  assert.equal(encode({ a: '"8080"' }), 'a: "\\"8080\\""\n');
+  assert.equal(decode(encode({ a: '"8080"' })).a, '"8080"');
+  assert.equal(encode({ a: '"Infinity"' }), 'a: "\\"Infinity\\""\n');
+  assert.equal(decode(encode({ a: '"Infinity"' })).a, '"Infinity"');
 });
 
 test("extreme: list and nested containers preserve string type", () => {

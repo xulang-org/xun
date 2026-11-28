@@ -14,7 +14,8 @@ test("README example", () => {
   assert.equal(doc.server.port, 8080);
   assert.deepEqual(doc.server.bind, new Tagged("ip", "::1"));
   assert.equal(doc.server.tls.cert, "/etc/ssl/cert.pem");
-  assert.equal(doc.server.tls.mode, 0o755);
+  assert.deepEqual(doc.server.tls.mode, new Tagged("o", "755"));
+  assert.equal(doc.server.tls.mode.toNumber(), 0o755);
   assert.deepEqual(doc.features, ["auth", "cache"]);
   assert.deepEqual(doc.ports, [80, 443, 8080]);
   assert.equal(doc.endpoint, "https://api.example.com/v2/orders");

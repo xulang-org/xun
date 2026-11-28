@@ -121,16 +121,17 @@ test("encode nested objects and arrays", () => {
   assert.equal(parsed.banner, "Line1\nLine2\nLine3");
 });
 
-test("encode strips surrounding double-quote pairs", () => {
-  assert.equal(encode({ a: '"hello"' }), "a: hello\n");
-  assert.equal(encode({ a: '""hello world""' }), "a: hello world\n");
-  assert.equal(encode({ a: '""' }), "a:\n");
-  assert.equal(encode({ a: '"!x"' }), "a: !s !x\n");
+test("encode preserves literal quotes", () => {
+  assert.equal(encode({ a: '"hello"' }), 'a: "\\"hello\\""\n');
+  assert.equal(decode('a: "\\"hello\\""\n').a, '"hello"');
+  assert.equal(encode({ a: '""' }), 'a: "\\"\\""\n');
+  assert.equal(decode('a: "\\"\\""\n').a, '""');
+  assert.equal(encode({ a: '"!x"' }), 'a: "\\"!x\\""\n');
   assert.equal(encode({ a: '"' }), 'a: "\\""\n');
   assert.equal(encode({ a: '"unclosed' }), 'a: "\\"unclosed"\n');
-  assert.equal(encode({ items: ['"a"', '"b"'] }), "items:\n  - a\n  - b\n");
-  // Tagged values are never stripped.
-  assert.equal(encode({ a: new Tagged("s", '"keep"') }), "a: !s \"keep\"\n");
+  assert.equal(encode({ items: ['"a"', '"b"'] }), 'items:\n  - "\\"a\\""\n  - "\\"b\\""\n');
+  // Tagged values keep their body as provided.
+  assert.equal(encode({ a: new Tagged("s", '"keep"') }), 'a: !s "keep"\n');
 });
 
 test("encode numeric-looking strings with !s", () => {
@@ -142,7 +143,7 @@ test("encode numeric-looking strings with !s", () => {
   assert.equal(encode({ a: "0b10" }), "a: !s 0b10\n");
   assert.equal(encode({ a: "0o755" }), "a: !s 0o755\n");
   assert.equal(encode({ a: "Infinity" }), "a: !s Infinity\n");
-  assert.equal(encode({ a: '"8080"' }), "a: !s 8080\n");
+  assert.equal(encode({ a: '"8080"' }), 'a: "\\"8080\\""\n');
   assert.equal(encode({ a: "123 " }), 'a: !s "123 "\n');
   assert.equal(encode({ items: ["80", "443"] }), "items:\n  - !s 80\n  - !s 443\n");
   // Actual numbers still use numeric tags.

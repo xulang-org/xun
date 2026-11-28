@@ -134,15 +134,16 @@ class TestEncode(unittest.TestCase):
         self.assertEqual(parsed["items"][3], {"sub": "value"})
         self.assertEqual(parsed["items"][4], ["nested", "list"])
 
-    def test_encode_strips_surrounding_quotes(self):
-        self.assertEqual(encode({"a": '"hello"'}), "a: hello\n")
-        self.assertEqual(encode({"a": '""hello world""'}), "a: hello world\n")
-        self.assertEqual(encode({"a": '""'}), "a:\n")
-        self.assertEqual(encode({"a": '"!x"'}), "a: !s !x\n")
+    def test_encode_preserves_literal_quotes(self):
+        self.assertEqual(encode({"a": '"hello"'}), 'a: "\\"hello\\""\n')
+        self.assertEqual(parse('a: "\\"hello\\""\n')["a"], '"hello"')
+        self.assertEqual(encode({"a": '""'}), 'a: "\\"\\""\n')
+        self.assertEqual(parse('a: "\\"\\""\n')["a"], '""')
+        self.assertEqual(encode({"a": '"!x"'}), 'a: "\\"!x\\""\n')
         self.assertEqual(encode({"a": '"'}), 'a: "\\""\n')
         self.assertEqual(encode({"a": '"unclosed'}), 'a: "\\"unclosed"\n')
-        self.assertEqual(encode({"items": ['"a"', '"b"']}), "items:\n  - a\n  - b\n")
-        # Tagged values are never stripped.
+        self.assertEqual(encode({"items": ['"a"', '"b"']}), 'items:\n  - "\\"a\\""\n  - "\\"b\\""\n')
+        # Tagged values keep their body as provided.
         self.assertEqual(encode({"a": Tagged("s", '"keep"')}), 'a: !s "keep"\n')
 
     def test_encode_numeric_looking_strings_with_s_tag(self):
@@ -154,7 +155,7 @@ class TestEncode(unittest.TestCase):
         self.assertEqual(encode({"a": "0b10"}), "a: !s 0b10\n")
         self.assertEqual(encode({"a": "0o755"}), "a: !s 0o755\n")
         self.assertEqual(encode({"a": "Infinity"}), "a: !s Infinity\n")
-        self.assertEqual(encode({"a": '"8080"'}), "a: !s 8080\n")
+        self.assertEqual(encode({"a": '"8080"'}), 'a: "\\"8080\\""\n')
         self.assertEqual(encode({"a": "123 "}), 'a: !s "123 "\n')
         self.assertEqual(encode({"items": ["80", "443"]}), "items:\n  - !s 80\n  - !s 443\n")
         self.assertEqual(encode({"a": 123}), "a: !i 123\n")

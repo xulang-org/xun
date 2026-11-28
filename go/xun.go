@@ -108,10 +108,127 @@ func (t Tagged) AsBytes() ([]byte, error) {
 		return hex.DecodeString(s)
 	}
 	if t.Tag == "b64" {
-		s := regexp.MustCompile(`\s+`).ReplaceAllString(t.Value, "")
+		s := b64WsRe.ReplaceAllString(t.Value, "")
 		return base64.StdEncoding.DecodeString(s)
 	}
 	return nil, fmt.Errorf("cannot convert !%s to bytes", t.Tag)
+}
+
+func (t Tagged) AsInt() (int64, error) {
+	switch t.Tag {
+	case "o":
+		if !octRe.MatchString(t.Value) {
+			return 0, fmt.Errorf("invalid octal %q", t.Value)
+		}
+		return strconv.ParseInt(t.Value, 8, 64)
+	case "x":
+		s := strings.ReplaceAll(t.Value, "_", "")
+		if strings.Contains(t.Value, "__") || strings.HasPrefix(t.Value, "_") || strings.HasSuffix(t.Value, "_") || s == "" {
+			return 0, fmt.Errorf("invalid hex %q", t.Value)
+		}
+		return strconv.ParseInt(s, 16, 64)
+	case "unix":
+		v, err := parseUnixSafe(t.Value)
+		if err != nil {
+			return 0, err
+		}
+		if i, ok := v.(int64); ok {
+			return i, nil
+		}
+		return 0, fmt.Errorf("unix timestamp %q is not an integer", t.Value)
+	case "i":
+		s := strings.ReplaceAll(t.Value, "_", "")
+		return strconv.ParseInt(s, 10, 64)
+	}
+	return 0, fmt.Errorf("cannot convert !%s to int64", t.Tag)
+}
+
+func (t Tagged) AsNumber() (float64, error) {
+	switch t.Tag {
+	case "o", "x", "i":
+		v, err := t.AsInt()
+		if err != nil {
+			return 0, err
+		}
+		return float64(v), nil
+	case "unix":
+		v, err := parseUnixSafe(t.Value)
+		if err != nil {
+			return 0, err
+		}
+		switch n := v.(type) {
+		case int64:
+			return float64(n), nil
+		case float64:
+			return n, nil
+		}
+	case "n", "f":
+		s := strings.ReplaceAll(t.Value, "_", "")
+		return strconv.ParseFloat(s, 64)
+	}
+	return 0, fmt.Errorf("cannot convert !%s to number", t.Tag)
+}
+
+func Unpack(v any) any {
+	switch val := v.(type) {
+	case Tagged:
+		switch val.Tag {
+		case "o", "x":
+			if n, err := val.AsInt(); err == nil {
+				return n
+			}
+		case "unix":
+			if u, err := parseUnixSafe(val.Value); err == nil {
+				return u
+			}
+		case "dt", "d", "t":
+			if tm, err := val.AsTime(); err == nil {
+				return tm
+			}
+		case "ip":
+			if ip, err := val.AsIP(); err == nil {
+				return ip
+			}
+		case "uuid":
+			if u, err := val.AsUUID(); err == nil {
+				return u
+			}
+		case "c":
+			if r, err := val.AsChar(); err == nil {
+				return r
+			}
+		case "sz":
+			if sz, err := val.AsSizeBytes(); err == nil {
+				return sz
+			}
+		case "du":
+			if du, err := val.AsDuration(); err == nil {
+				return du
+			}
+		case "ver":
+			if ver, err := val.AsVersion(); err == nil {
+				return ver
+			}
+		case "xb", "b64":
+			if b, err := val.AsBytes(); err == nil {
+				return b
+			}
+		}
+		return val.Value
+	case map[string]any:
+		out := make(map[string]any, len(val))
+		for k, item := range val {
+			out[k] = Unpack(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(val))
+		for i, item := range val {
+			out[i] = Unpack(item)
+		}
+		return out
+	}
+	return v
 }
 
 func (t Tagged) AsSizeBytes() (int64, error) {
@@ -142,13 +259,14 @@ func ParseSize(s string) (int64, error) {
 		"MB":  1000 * 1000,
 		"GB":  1000 * 1000 * 1000,
 		"TB":  1000 * 1000 * 1000 * 1000,
+		"PB":  1000 * 1000 * 1000 * 1000 * 1000,
 		"KiB": 1024,
 		"MiB": 1024 * 1024,
 		"GiB": 1024 * 1024 * 1024,
 		"TiB": 1024 * 1024 * 1024 * 1024,
+		"PiB": 1024 * 1024 * 1024 * 1024 * 1024,
 	}
-	re := regexp.MustCompile(`^(\d+(?:\.\d+)?)(B|KB|MB|GB|TB|KiB|MiB|GiB|TiB)$`)
-	matches := re.FindStringSubmatch(s)
+	matches := szRe.FindStringSubmatch(s)
 	if len(matches) < 3 {
 		return 0, fmt.Errorf("invalid size format %q", s)
 	}
@@ -164,9 +282,8 @@ func ParseDuration(s string) (time.Duration, error) {
 	if s == "" {
 		return 0, fmt.Errorf("empty duration")
 	}
-	re := regexp.MustCompile(`^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?$`)
-	matches := re.FindStringSubmatch(s)
-	if len(matches) == 0 || (matches[1] == "" && matches[2] == "" && matches[3] == "" && matches[4] == "") {
+	matches := duRe.FindStringSubmatch(s)
+	if len(matches) == 0 || (matches[1] == "" && matches[2] == "" && matches[3] == "" && matches[4] == "" && matches[5] == "") {
 		return 0, fmt.Errorf("invalid duration format %q", s)
 	}
 	var total time.Duration
@@ -185,6 +302,10 @@ func ParseDuration(s string) (time.Duration, error) {
 	if matches[4] != "" {
 		sec, _ := strconv.ParseFloat(matches[4], 64)
 		total += time.Duration(sec * float64(time.Second))
+	}
+	if matches[5] != "" {
+		ms, _ := strconv.ParseFloat(matches[5], 64)
+		total += time.Duration(ms * float64(time.Millisecond))
 	}
 	return total, nil
 }
@@ -484,8 +605,8 @@ func (p *parser) parseValue(raw string, parentIndent, lineNo, depth int, valueKe
 	if raw == "{}" {
 		return map[string]any{}
 	}
-	if closer, ok := matchMultiline(raw); ok {
-		return p.readMultiline(parentIndent, "", closer, lineNo)
+	if closer, chomp, ok := matchMultiline(raw); ok {
+		return p.readMultiline(parentIndent, "", closer, chomp, lineNo)
 	}
 	if strings.HasPrefix(raw, "!") {
 		return p.parseTagged(raw, parentIndent, lineNo, depth, valueKey)
@@ -597,8 +718,8 @@ func (p *parser) parseTagged(raw string, parentIndent, lineNo, depth int, valueK
 		fail(lineNo, "expected space after type tag")
 	}
 	body := rest[1:]
-	if closer, ok := matchMultiline(body); ok {
-		text := p.readMultiline(parentIndent, "", closer, lineNo).(string)
+	if closer, chomp, ok := matchMultiline(body); ok {
+		text := p.readMultiline(parentIndent, "", closer, chomp, lineNo).(string)
 		if tag == "s" {
 			return text
 		}
@@ -641,7 +762,7 @@ func (p *parser) tryConsumeEnd(indent int, expectedKey *string) bool {
 	if l == nil || l.blank || l.indent != indent {
 		return false
 	}
-	code := l.text
+	code := l.code
 	if code == "end" {
 		p.i++
 		return true
@@ -862,7 +983,7 @@ func (p *parser) parseInlineDictEntry(first string, keyIndent, lineNo, depth int
 		if p.isListItem(l) {
 			break
 		}
-		key, rest := splitKey(l.text, l.n)
+		key, rest := splitKey(l.code, l.n)
 		if _, ok := obj[key]; ok {
 			fail(l.n, "duplicate key '%s'", key)
 		}
@@ -872,7 +993,7 @@ func (p *parser) parseInlineDictEntry(first string, keyIndent, lineNo, depth int
 	return obj
 }
 
-func (p *parser) readMultiline(parentIndent int, tag, closer string, lineNo int) any {
+func (p *parser) readMultiline(parentIndent int, tag, closer, chomp string, lineNo int) any {
 	base := parentIndent + 2
 	var parts []string
 	for p.peek() != nil {
@@ -880,9 +1001,18 @@ func (p *parser) readMultiline(parentIndent int, tag, closer string, lineNo int)
 		stripped := strings.TrimRight(l.raw, " \t")
 		content := strings.TrimLeft(stripped, " ")
 		ind := len(l.raw) - len(strings.TrimLeft(l.raw, " "))
-		if !l.blank && ind == parentIndent && content == closer {
+		closerText := stripTrailingComment(content)
+		if !l.blank && ind == parentIndent && closerText == closer {
 			p.i++
 			s := strings.Join(parts, "\n")
+			switch chomp {
+			case "strip":
+				s = strings.TrimRight(s, "\n")
+			case "clip":
+				if s != "" && !strings.HasSuffix(s, "\n") {
+					s += "\n"
+				}
+			}
 			if tag != "" && tag != "s" {
 				return applyTag(tag, s, lineNo)
 			}
@@ -907,28 +1037,61 @@ func (p *parser) readMultiline(parentIndent int, tag, closer string, lineNo int)
 }
 
 func splitKey(text string, n int) (string, string) {
+	if strings.HasPrefix(text, `"`) {
+		key, end, err := parseQuotedPrefix(text, n)
+		if err != nil {
+			panic(err)
+		}
+		after := text[end:]
+		if after == ":" {
+			return key, ""
+		}
+		if strings.HasPrefix(after, ": ") {
+			return key, after[2:]
+		}
+		fail(n, "expected ': ' or trailing ':' after quoted key")
+	}
 	idx := strings.Index(text, ": ")
 	if idx > 0 {
-		return text[:idx], text[idx+2:]
+		key := text[:idx]
+		if strings.HasSuffix(key, ":") {
+			fail(n, "key must not end with ':': '%s'", key)
+		}
+		return key, text[idx+2:]
 	}
 	if strings.HasSuffix(text, ":") && len(text) > 1 {
-		return text[:len(text)-1], ""
+		key := text[:len(text)-1]
+		if strings.HasSuffix(key, ":") {
+			fail(n, "key must not end with ':': '%s'", key)
+		}
+		return key, ""
 	}
 	fail(n, "expected ': ' or trailing ':'")
 	return "", ""
 }
 
-var mlRe = regexp.MustCompile(`^\|([A-Za-z_][A-Za-z0-9_]*)$`)
+var mlRe = regexp.MustCompile(`^\|([A-Za-z_][A-Za-z0-9_]*)([-+]?)$`)
 
-func matchMultiline(raw string) (string, bool) {
-	if raw == "|" {
-		return "|", true
+func matchMultiline(raw string) (string, string, bool) {
+	switch raw {
+	case "|":
+		return "|", "exact", true
+	case "|-":
+		return "|", "strip", true
+	case "|+":
+		return "|", "clip", true
 	}
 	m := mlRe.FindStringSubmatch(raw)
 	if m != nil {
-		return m[1], true
+		chomp := "exact"
+		if m[2] == "-" {
+			chomp = "strip"
+		} else if m[2] == "+" {
+			chomp = "clip"
+		}
+		return m[1], chomp, true
 	}
-	return "", false
+	return "", "", false
 }
 
 func glyphOf(v any) string {
@@ -973,12 +1136,14 @@ var (
 	dtRe       = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$`)
 	tzOffsetRe = regexp.MustCompile(`^[+-]\d{2}:\d{2}$`)
 	tzNameRe   = regexp.MustCompile(`^[A-Za-z_]+(/[A-Za-z0-9_+-]+)+$`)
-	duRe       = regexp.MustCompile(`^(\d+d)?(\d+h)?(\d+m)?(\d+(\.\d+)?s)?$`)
-	szRe       = regexp.MustCompile(`^\d+(\.\d+)?(B|KB|MB|GB|TB|PB|KiB|MiB|GiB|TiB|PiB)$`)
+	duRe       = regexp.MustCompile(`^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?(?:(\d+(?:\.\d+)?)ms)?$`)
+	szRe       = regexp.MustCompile(`^(\d+(?:\.\d+)?)(B|KB|MB|GB|TB|PB|KiB|MiB|GiB|TiB|PiB)$`)
 	verRe      = regexp.MustCompile(`^\d+(\.\d+)*$`)
-	uuidRe      = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-	cpRe        = regexp.MustCompile(`^U\+([0-9A-Fa-f]{4,6})$`)
-	jsNumberRe  = regexp.MustCompile(`^[ \t\n\r\f\v]*[+-]?(?:Infinity|0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)[ \t\n\r\f\v]*$`)
+	uuidRe     = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	cpRe       = regexp.MustCompile(`^U\+([0-9A-Fa-f]{4,6})$`)
+	octRe      = regexp.MustCompile(`^[0-7]+$`)
+	b64WsRe    = regexp.MustCompile(`\s+`)
+	jsNumberRe = regexp.MustCompile(`^[ \t\n\r\f\v]*[+-]?(?:Infinity|0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)[ \t\n\r\f\v]*$`)
 )
 
 func applyTag(tag, glyph string, n int) any {
@@ -993,11 +1158,10 @@ func applyTag(tag, glyph string, n int) any {
 		return parseF(glyph, n)
 	case "x":
 		s := stripUnderscores(glyph, n)
-		val, err := strconv.ParseInt(s, 16, 64)
-		if err != nil {
+		if _, err := strconv.ParseInt(s, 16, 64); err != nil {
 			fail(n, "invalid hex")
 		}
-		return val
+		return Tagged{Tag: "x", Value: glyph}
 	case "xb":
 		s := strings.ReplaceAll(glyph, "_", "")
 		b, err := hex.DecodeString(s)
@@ -1006,11 +1170,13 @@ func applyTag(tag, glyph string, n int) any {
 		}
 		return b
 	case "o":
-		val, err := strconv.ParseInt(glyph, 8, 64)
-		if err != nil {
+		if !octRe.MatchString(glyph) {
 			fail(n, "invalid octal")
 		}
-		return val
+		if _, err := strconv.ParseInt(glyph, 8, 64); err != nil {
+			fail(n, "invalid octal")
+		}
+		return Tagged{Tag: "o", Value: glyph}
 	case "b":
 		if glyph == "true" {
 			return true
@@ -1050,7 +1216,8 @@ func applyTag(tag, glyph string, n int) any {
 		}
 		return Tagged{Tag: "sz", Value: glyph}
 	case "unix":
-		return parseUnix(glyph, n)
+		parseUnix(glyph, n)
+		return Tagged{Tag: "unix", Value: glyph}
 	case "ver":
 		if !verRe.MatchString(glyph) {
 			fail(n, "invalid version")
@@ -1067,7 +1234,7 @@ func applyTag(tag, glyph string, n int) any {
 		}
 		return Tagged{Tag: "ip", Value: glyph}
 	case "b64":
-		s := regexp.MustCompile(`\s+`).ReplaceAllString(glyph, "")
+		s := b64WsRe.ReplaceAllString(glyph, "")
 		b, err := base64.StdEncoding.DecodeString(s)
 		if err != nil {
 			fail(n, "invalid base64")
@@ -1148,25 +1315,35 @@ func parseF(g string, n int) float64 {
 	return val
 }
 
-func parseUnix(g string, n int) any {
-	s := stripUnderscores(g, n)
+func parseUnixSafe(g string) (any, error) {
+	if strings.Contains(g, "__") || strings.HasPrefix(g, "_") || strings.HasSuffix(g, "_") {
+		return nil, fmt.Errorf("invalid numeric underscores")
+	}
+	s := strings.ReplaceAll(g, "_", "")
 	if leadingZero.MatchString(s) {
-		fail(n, "leading zeros are not allowed")
+		return nil, fmt.Errorf("leading zeros are not allowed")
 	}
 	if intRe.MatchString(s) {
 		val, err := strconv.ParseInt(s, 10, 64)
 		if err == nil {
-			return val
+			return val, nil
 		}
 	}
 	if floatRe1.MatchString(s) {
 		val, err := strconv.ParseFloat(s, 64)
 		if err == nil {
-			return val
+			return val, nil
 		}
 	}
-	fail(n, "invalid unix timestamp")
-	return nil
+	return nil, fmt.Errorf("invalid unix timestamp %q", g)
+}
+
+func parseUnix(g string, n int) any {
+	val, err := parseUnixSafe(g)
+	if err != nil {
+		fail(n, "%s", err.Error())
+	}
+	return val
 }
 
 // --- Encoder ---
@@ -1252,14 +1429,6 @@ func encodeMap(rv reflect.Value, depth int, lines *[]string) {
 	}
 }
 
-// stripSurroundingQuotes removes paired double quotes from both ends, repeatedly.
-func stripSurroundingQuotes(s string) string {
-	for len(s) >= 2 && strings.HasPrefix(s, "\"") && strings.HasSuffix(s, "\"") {
-		s = s[1 : len(s)-1]
-	}
-	return s
-}
-
 // needsStringTag reports whether a string glyph would be ambiguous untagged:
 // syntactic specials, or a token JavaScript Number() would coerce to a number.
 func needsStringTag(s string) bool {
@@ -1329,7 +1498,13 @@ func parseQuotedPrefix(raw string, lineNo int) (string, int, error) {
 }
 
 func needsQuotedGlyph(s string) bool {
-	return strings.TrimSpace(s) != s || strings.ContainsAny(s, `"\\`)
+	return strings.TrimSpace(s) != s ||
+		strings.ContainsAny(s, `"\\`) ||
+		strings.Contains(s, " #") ||
+		strings.HasPrefix(s, "#") ||
+		strings.Contains(s, ": ") ||
+		(strings.HasSuffix(s, ":") && len(s) > 1) ||
+		strings.HasPrefix(s, "|")
 }
 
 func quoteGlyph(s string) string {
@@ -1395,7 +1570,6 @@ func encodeKeyVal(indent, key string, val any, depth int, lines *[]string) {
 	case []byte:
 		*lines = append(*lines, fmt.Sprintf("%s%s: !xb %s", indent, key, strings.ToUpper(hex.EncodeToString(v))))
 	case string:
-		v = stripSurroundingQuotes(v)
 		if strings.ContainsAny(v, "\n\r") {
 			*lines = append(*lines, fmt.Sprintf("%s%s: |", indent, key))
 			for _, line := range strings.Split(strings.ReplaceAll(v, "\r\n", "\n"), "\n") {
@@ -1477,7 +1651,6 @@ func encodeListItem(indent string, val any, depth int, lines *[]string) {
 	case []byte:
 		*lines = append(*lines, fmt.Sprintf("%s- !xb %s", indent, strings.ToUpper(hex.EncodeToString(v))))
 	case string:
-		v = stripSurroundingQuotes(v)
 		if strings.ContainsAny(v, "\n\r") {
 			*lines = append(*lines, fmt.Sprintf("%s- |", indent))
 			for _, line := range strings.Split(strings.ReplaceAll(v, "\r\n", "\n"), "\n") {

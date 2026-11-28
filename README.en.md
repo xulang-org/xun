@@ -314,9 +314,9 @@ All six official encoders automatically resolve two ambiguity classes for safe r
 
 | Condition | Encoded as | Example |
 | :--- | :--- | :--- |
-| String glyph parseable by JS `Number()` | Prefix `!s` | `"8080"` → `!s 8080` |
-| String has leading/trailing spaces or `"`/`\` | Wrap in `"..."` | `"123 "` → `"123 "` |
-| Both conditions | `!s` + quotes | `"8080 "` → `!s "8080 "` |
+| String glyph parseable by JS `Number()`, starts with `!` / `\|`, or equals `[]` / `{}` | Prefix `!s` | `"8080"` → `!s 8080` |
+| String has leading/trailing spaces, contains `"` / `\` / ` #` / `: `, starts with `#` / `\|`, or ends with `:` (length > 1) | Wrap in `"..."` (lossless `\"`, `\\` escapes) | `"123 "` → `"123 "`、`'"hello"'` → `"\"hello\""` |
+| Both conditions | `!s` + quotes | `"8080 "` → `!s "8080 "`、`"|foo"` → `!s "|foo"` |
 | Plain text | Bare output | `"hello"` → `hello` |
 
 On decode: **untagged scalars are always strings**; quoted strings follow §3.1; tagged values (e.g. `!i 8080`) parse as their declared type.
@@ -533,7 +533,7 @@ Standard implementations are provided for 6 major languages, fully adhering to *
 | **Java** | [`org.xulang.xun`](java/) | `Xun.decode(str)` / `Xun.load(path)` | `Xun.encode(map)` / `Xun.dump(map, path)` | Auto `Instant`/`UUID`/`InetAddress` mapping, `toZoneId`/`toChar` | Add `java/src` to source path |
 | **C** | [`c/`](c/) | `xun_decode` / `xun_decode_file` | `xun_encode` / `xun_encode_file` | Arena memory pooling, size/duration/version/uuid/ip parsers | Compile `xun.h` / `xun.c` |
 
-Every language supports **all 20 core tags** end-to-end: strict glyph validation on decode, faithful round-trip on encode, and native unpack helpers for every format the host language can represent (`n`/`i`/`f`/`x`/`o`/`unix`/`b` decode to native numbers/booleans, `xb`/`b64` to native byte buffers, and `d`/`t`/`dt`/`tz`/`du`/`sz`/`ver`/`uuid`/`ip`/`c` to the per-language helper methods listed above).
+Every language supports **all 20 core tags** end-to-end: strict glyph validation on decode, faithful lossless round-trip on encode (`!o`/`!x`/`!unix` decode to `Tagged` so tags survive re-encoding and convert to native numbers via `unpack()` or `toNumber()` / `AsInt()`), and native unpack helpers for every format the host language can represent (`n`/`i`/`f`/`b` decode to native numbers/booleans, `xb`/`b64` to native byte buffers, and `o`/`x`/`unix`/`d`/`t`/`dt`/`tz`/`du`/`sz`/`ver`/`uuid`/`ip`/`c` to the per-language helper methods listed above).
 
 ### Code Examples
 

@@ -13,6 +13,10 @@ export class Tagged {
   toBytesSize(): number;
   toDurationSeconds(): number;
   toVersionParts(): number[];
+  toUUID(): string;
+  toIP(): string;
+  toNumber(): number;
+  toChar(): string;
 }
 
 export function parseSize(s: string): number;

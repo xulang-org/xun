@@ -539,7 +539,7 @@ public final class Xun {
         if (l.indent < keyIndent) break;
         if (l.indent > keyIndent) throw new Error("invalid indent jump", l.n);
         if (isListItem(l)) break;
-        String[] parts = splitKey(l.text, l.n);
+        String[] parts = splitKey(l.code, l.n);
         String key = parts[0];
         String rest = parts[1];
         if (obj.containsKey(key)) throw new Error("duplicate key '" + key + "'", l.n);

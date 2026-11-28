@@ -2,18 +2,18 @@
 
 | 字段 | 值 |
 | :--- | :--- |
-| **状态** | Draft（草案）；JavaScript 已落地 MVP（v0.2.0-dev） |
+| **状态** | Draft（草案）；6 语言官方库已全部落地 MVP（v0.2.0-dev） |
 | **作者** | XUN Working Group |
 | **创建日期** | 2026-09-29 |
 | **目标版本** | XUN 0.2.0（待定） |
 | **优先级** | P1（Token 效率） |
 | **影响语言** | JavaScript ✅ / Python ✅ / Go ✅ / Rust ✅ / Java ✅ / C ✅ |
-| **JS 实现 commit** | `4c061f9` feat(javascript): implement RFC-0002 inline object/array literals |
-| **Python 实现 commit** | `25c8d8e` feat(python): implement RFC-0001 optional 'end' block delimiter + RFC-0002 inline object/array literals |
-| **Go 实现 commit** | `8c198f5` feat(go): implement RFC-0001 'end' block delimiter and RFC-0002 inline object/array literals |
-| **Rust 实现 commit** | `88ce01c` feat(rust): implement RFC-0001 optional 'end' block delimiter + RFC-0002 inline object/array literals |
-| **Java 实现 commit** | `6268ffd` feat(java): implement RFC-0001 'end' block delimiter + RFC-0002 inline object/array literals |
-| **C 实现 commit** | `058200e` feat(c): implement RFC-0001 'end' block delimiter + RFC-0002 inline object/array literals |
+| **JS 实现** | ✅ 已实现 |
+| **Python 实现** | ✅ 已实现 |
+| **Go 实现** | ✅ 已实现 |
+| **Rust 实现** | ✅ 已实现 |
+| **Java 实现** | ✅ 已实现 |
+| **C 实现** | ✅ 已实现 |
 
 ---
 

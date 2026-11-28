@@ -138,15 +138,14 @@ class TestExtreme(unittest.TestCase):
         self.assertEqual(encode({"a": "!x"}), "a: !s !x\n")
         self.assertEqual(encode({"a": "[]"}), "a: !s []\n")
         self.assertEqual(encode({"a": "{}"}), "a: !s {}\n")
-        self.assertEqual(encode({"a": "|foo"}), "a: !s |foo\n")
-        self.assertEqual(encode({"a": "|"}), "a: !s |\n")
+        self.assertEqual(encode({"a": "|foo"}), 'a: !s "|foo"\n')
+        self.assertEqual(encode({"a": "|"}), 'a: !s "|"\n')
 
-    def test_quote_strip_then_numeric(self):
-        self.assertEqual(encode({"a": '"8080"'}), "a: !s 8080\n")
-        self.assertEqual(encode({"a": '""3.10""'}), "a: !s 3.10\n")
-        self.assertEqual(encode({"a": '"0xFF"'}), "a: !s 0xFF\n")
-        self.assertEqual(encode({"a": '"Infinity"'}), "a: !s Infinity\n")
-        self.assertEqual(encode({"items": ['"80"', '"443"']}), "items:\n  - !s 80\n  - !s 443\n")
+    def test_literal_quotes_round_trip(self):
+        self.assertEqual(encode({"a": '"8080"'}), 'a: "\\"8080\\""\n')
+        self.assertEqual(decode(encode({"a": '"8080"'}))["a"], '"8080"')
+        self.assertEqual(encode({"a": '"Infinity"'}), 'a: "\\"Infinity\\""\n')
+        self.assertEqual(decode(encode({"a": '"Infinity"'}))["a"], '"Infinity"')
 
     def test_list_and_nested_preserve_string(self):
         data = {

@@ -132,6 +132,128 @@ impl Tagged {
         }
         parse_char(&self.value)
     }
+
+    pub fn to_number(&self) -> Result<f64, Error> {
+        match self.tag.as_str() {
+            "o" => {
+                if self.value.is_empty() || !self.value.chars().all(|c| matches!(c, '0'..='7')) {
+                    return Err(err(0, format!("invalid octal: {}", self.value)));
+                }
+                i64::from_str_radix(&self.value, 8)
+                    .map(|v| v as f64)
+                    .map_err(|_| err(0, format!("invalid octal: {}", self.value)))
+            }
+            "x" => {
+                let s = strip_underscores(&self.value, 0)?;
+                if s.is_empty() || !s.chars().all(|c| c.is_ascii_hexdigit()) {
+                    return Err(err(0, format!("invalid hex: {}", self.value)));
+                }
+                i64::from_str_radix(&s, 16)
+                    .map(|v| v as f64)
+                    .map_err(|_| err(0, format!("invalid hex: {}", self.value)))
+            }
+            "unix" => match parse_unix(&self.value, 0)? {
+                Value::Int(i) => Ok(i as f64),
+                Value::Float(f) => Ok(f),
+                _ => unreachable!(),
+            },
+            "n" => match parse_n(&self.value, 0)? {
+                Value::Int(i) => Ok(i as f64),
+                Value::Float(f) => Ok(f),
+                _ => unreachable!(),
+            },
+            "i" => match parse_i(&self.value, 0)? {
+                Value::Int(i) => Ok(i as f64),
+                _ => unreachable!(),
+            },
+            "f" => match parse_f(&self.value, 0)? {
+                Value::Float(f) => Ok(f),
+                _ => unreachable!(),
+            },
+            _ => Err(err(0, format!("cannot convert !{} to number", self.tag))),
+        }
+    }
+}
+
+pub fn unpack(v: &Value) -> Result<Value, Error> {
+    match v {
+        Value::Tagged(t) => match t.tag.as_str() {
+            "o" => {
+                if t.value.is_empty() || !t.value.chars().all(|c| matches!(c, '0'..='7')) {
+                    return Err(err(0, format!("invalid octal: {}", t.value)));
+                }
+                let val = i64::from_str_radix(&t.value, 8)
+                    .map_err(|_| err(0, format!("invalid octal: {}", t.value)))?;
+                Ok(Value::Int(val))
+            }
+            "x" => {
+                let s = strip_underscores(&t.value, 0)?;
+                if s.is_empty() || !s.chars().all(|c| c.is_ascii_hexdigit()) {
+                    return Err(err(0, format!("invalid hex: {}", t.value)));
+                }
+                let val = i64::from_str_radix(&s, 16)
+                    .map_err(|_| err(0, format!("invalid hex: {}", t.value)))?;
+                Ok(Value::Int(val))
+            }
+            "unix" => parse_unix(&t.value, 0),
+            "du" => Ok(Value::Float(t.to_duration_seconds()?)),
+            "sz" => {
+                let bytes = t.to_size_bytes()?;
+                let signed = i64::try_from(bytes)
+                    .map_err(|_| err(0, format!("size overflows i64: {}", t.value)))?;
+                Ok(Value::Int(signed))
+            }
+            "ver" => Ok(Value::List(
+                t.to_version_parts()?
+                    .into_iter()
+                    .map(|p| Value::Int(p as i64))
+                    .collect(),
+            )),
+            "xb" => {
+                let s = t.value.replace('_', "");
+                if s.is_empty() || s.len() % 2 != 0 || !s.chars().all(|c| c.is_ascii_hexdigit()) {
+                    return Err(err(0, "hex bytes must be an even number of digits"));
+                }
+                let mut bytes = Vec::with_capacity(s.len() / 2);
+                for i in (0..s.len()).step_by(2) {
+                    let byte = u8::from_str_radix(&s[i..i + 2], 16)
+                        .map_err(|_| err(0, "invalid hex byte"))?;
+                    bytes.push(byte);
+                }
+                Ok(Value::Bytes(bytes))
+            }
+            "b64" => {
+                let s: String = t.value.chars().filter(|c| !c.is_whitespace()).collect();
+                let bytes = base64_decode(&s).map_err(|_| err(0, "invalid base64"))?;
+                Ok(Value::Bytes(bytes))
+            }
+            "c" => Ok(Value::String(t.to_char()?.to_string())),
+            "ip" => {
+                t.to_ip()?;
+                Ok(Value::String(t.value.clone()))
+            }
+            "uuid" => {
+                t.to_uuid()?;
+                Ok(Value::String(t.value.to_ascii_lowercase()))
+            }
+            _ => Ok(Value::String(t.value.clone())),
+        },
+        Value::List(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                out.push(unpack(item)?);
+            }
+            Ok(Value::List(out))
+        }
+        Value::Dict(pairs) => {
+            let mut out = Vec::with_capacity(pairs.len());
+            for (k, val) in pairs {
+                out.push((k.clone(), unpack(val)?));
+            }
+            Ok(Value::Dict(out))
+        }
+        _ => Ok(v.clone()),
+    }
 }
 
 /// Calendar date (YYYY-MM-DD).
@@ -388,9 +510,39 @@ fn err(line: usize, msg: impl Into<String>) -> Error {
 struct Line {
     raw: String,
     indent: usize,
-    text: String,
+    code: String,
     n: usize,
     blank: bool,
+}
+
+fn strip_trailing_comment(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut in_quote = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let ch = bytes[i];
+        if in_quote {
+            if ch == b'\\' {
+                i += 2;
+                continue;
+            }
+            if ch == b'"' {
+                in_quote = false;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == b'"' {
+            in_quote = true;
+            i += 1;
+            continue;
+        }
+        if ch == b'#' && (i == 0 || bytes[i - 1] == b' ' || bytes[i - 1] == b'\t') {
+            return text[..i].trim_end_matches([' ', '\t']).to_string();
+        }
+        i += 1;
+    }
+    text.to_string()
 }
 
 pub fn decode(source: &str) -> Result<Value, Error> {
@@ -458,11 +610,12 @@ fn make_line(raw: &str, n: usize) -> Result<Line, Error> {
         return Err(err(n, "indent must be a multiple of 2"));
     }
     let text = raw[i..].trim_end_matches([' ', '\t']).to_string();
+    let code = strip_trailing_comment(&text);
     Ok(Line {
         raw: raw.to_string(),
         indent: i,
         blank: text.is_empty(),
-        text,
+        code,
         n,
     })
 }
@@ -482,7 +635,7 @@ impl Parser {
 
     fn skip_noise(&mut self) {
         while let Some(l) = self.peek() {
-            if l.blank || l.text.starts_with('#') {
+            if l.blank || l.code.is_empty() {
                 self.i += 1;
             } else {
                 break;
@@ -670,9 +823,9 @@ impl Parser {
             if self.is_list_item(l) {
                 break;
             }
-            let text = l.text.clone();
+            let code = l.code.clone();
             let n = l.n;
-            let (key, rest) = split_key(&text, n)?;
+            let (key, rest) = split_key(&code, n)?;
             if obj.iter().any(|(k, _): &(String, Value)| k == &key) {
                 return Err(err(n, format!("duplicate key '{key}'")));
             }
@@ -786,8 +939,8 @@ impl Parser {
         let Some(body) = rest.strip_prefix(' ') else {
             return Err(err(line_no, "expected space after type tag"));
         };
-        if let Some(closer) = match_multiline(body) {
-            let text_val = self.read_multiline(parent_indent, None, &closer, line_no)?;
+        if let Some((closer, chomp)) = match_multiline(body) {
+            let text_val = self.read_multiline(parent_indent, None, &closer, chomp, line_no)?;
             let text = match text_val {
                 Value::String(s) => s,
                 _ => unreachable!(),
@@ -1225,8 +1378,10 @@ fn apply_tag(tag: &str, glyph: &str, n: usize) -> Result<Value, Error> {
             if s.is_empty() || !s.chars().all(|c| c.is_ascii_hexdigit()) {
                 return Err(err(n, "invalid hex"));
             }
-            let val = i64::from_str_radix(&s, 16).map_err(|_| err(n, "invalid hex"))?;
-            Ok(Value::Int(val))
+            Ok(Value::Tagged(Tagged {
+                tag: "x".into(),
+                value: glyph.into(),
+            }))
         }
         "xb" => {
             let s = glyph.replace('_', "");
@@ -1244,8 +1399,10 @@ fn apply_tag(tag: &str, glyph: &str, n: usize) -> Result<Value, Error> {
             if glyph.is_empty() || !glyph.chars().all(|c| matches!(c, '0'..='7')) {
                 return Err(err(n, "invalid octal"));
             }
-            let val = i64::from_str_radix(glyph, 8).map_err(|_| err(n, "invalid octal"))?;
-            Ok(Value::Int(val))
+            Ok(Value::Tagged(Tagged {
+                tag: "o".into(),
+                value: glyph.into(),
+            }))
         }
         "b" => match glyph {
             "true" => Ok(Value::Bool(true)),
@@ -1306,7 +1463,13 @@ fn apply_tag(tag: &str, glyph: &str, n: usize) -> Result<Value, Error> {
                 value: glyph.into(),
             }))
         }
-        "unix" => parse_unix(glyph, n),
+        "unix" => {
+            parse_unix(glyph, n)?;
+            Ok(Value::Tagged(Tagged {
+                tag: "unix".into(),
+                value: glyph.into(),
+            }))
+        }
         "ver" => {
             if !is_version(glyph) {
                 return Err(err(n, "invalid version"));
@@ -1493,9 +1656,19 @@ fn is_tz_name(s: &str) -> bool {
 }
 
 fn is_duration(s: &str) -> bool {
+    if s.is_empty() {
+        return false;
+    }
     let mut rest = s;
     for unit in ['d', 'h', 'm'] {
+        if unit == 'm' && rest.ends_with("ms") && !rest[..rest.len() - 2].contains('m') {
+            continue;
+        }
         if let Some(idx) = rest.find(unit) {
+            // Avoid matching the 'm' in "ms" as minutes.
+            if unit == 'm' && rest[idx..].starts_with("ms") {
+                continue;
+            }
             let num = &rest[..idx];
             if num.is_empty() || !num.chars().all(|c| c.is_ascii_digit()) {
                 return false;
@@ -1503,23 +1676,32 @@ fn is_duration(s: &str) -> bool {
             rest = &rest[idx + 1..];
         }
     }
-    if !rest.is_empty() {
-        let Some(num) = rest.strip_suffix('s') else {
-            return false;
-        };
+    let is_decimal = |num: &str| -> bool {
         if num.is_empty() {
             return false;
         }
         let parts: Vec<&str> = num.split('.').collect();
-        if parts.len() > 2 {
+        if parts.len() > 2 || parts[0].is_empty() || !parts[0].chars().all(|c| c.is_ascii_digit()) {
             return false;
         }
-        if !parts[0].chars().all(|c| c.is_ascii_digit()) {
+        if parts.len() == 2 && (parts[1].is_empty() || !parts[1].chars().all(|c| c.is_ascii_digit())) {
             return false;
         }
-        if parts.len() == 2 && !parts[1].chars().all(|c| c.is_ascii_digit()) {
-            return false;
+        true
+    };
+    if let Some(before_ms) = rest.strip_suffix("ms") {
+        if let Some(s_idx) = before_ms.find('s') {
+            let sec_num = &before_ms[..s_idx];
+            let ms_num = &before_ms[s_idx + 1..];
+            return is_decimal(sec_num) && is_decimal(ms_num);
         }
+        return is_decimal(before_ms);
+    }
+    if !rest.is_empty() {
+        let Some(num) = rest.strip_suffix('s') else {
+            return false;
+        };
+        return is_decimal(num);
     }
     true
 }
@@ -1631,15 +1813,6 @@ fn validate_key(k: &str) -> Result<(), Error> {
         return Err(err(0, format!("invalid key format: {k}")));
     }
     Ok(())
-}
-
-/// Strip paired double quotes from both ends, repeatedly.
-fn strip_surrounding_quotes(s: &str) -> &str {
-    let mut out = s;
-    while out.len() >= 2 && out.starts_with('"') && out.ends_with('"') {
-        out = &out[1..out.len() - 1];
-    }
-    out
 }
 
 fn is_ascii_ws(c: u8) -> bool {
@@ -1764,7 +1937,14 @@ fn parse_quoted_string(raw: &str, line_no: usize) -> Result<String, Error> {
 }
 
 fn needs_quoted_glyph(s: &str) -> bool {
-    s.trim() != s || s.contains('"') || s.contains('\\')
+    s.trim() != s
+        || s.contains('"')
+        || s.contains('\\')
+        || s.contains(" #")
+        || s.starts_with('#')
+        || s.contains(": ")
+        || (s.ends_with(':') && s.len() > 1)
+        || s.starts_with('|')
 }
 
 fn quote_glyph(s: &str) -> String {
@@ -1822,7 +2002,6 @@ fn encode_dict(pairs: &[(String, Value)], depth: usize, lines: &mut Vec<String>)
                 }
             }
             Value::String(s) => {
-                let s = strip_surrounding_quotes(s);
                 if s.contains(['\n', '\r']) {
                     lines.push(format!("{indent}{k}: |"));
                     for line in s.lines() {
@@ -1891,7 +2070,6 @@ fn encode_list(items: &[Value], depth: usize, lines: &mut Vec<String>) -> Result
                 }
             }
             Value::String(s) => {
-                let s = strip_surrounding_quotes(s);
                 if s.contains(['\n', '\r']) {
                     lines.push(format!("{indent}- |"));
                     for line in s.lines() {
@@ -2011,7 +2189,7 @@ mod tests {
     }
 
     #[test]
-    fn encode_strips_surrounding_quotes() {
+    fn encode_keeps_literal_quotes() {
         let doc = Value::Dict(vec![
             ("a".into(), Value::String("\"hello\"".into())),
             ("b".into(), Value::String("\"\"".into())),
@@ -2023,7 +2201,15 @@ mod tests {
             ("keep".into(), Value::Tagged(Tagged { tag: "s".into(), value: "\"keep\"".into() })),
         ]);
         let text = encode(&doc).unwrap();
-        assert_eq!(text, "a: hello\nb:\nc: !s !x\nitems:\n  - p\n  - q\nkeep: !s \"keep\"\n");
+        assert_eq!(
+            text,
+            "a: \"\\\"hello\\\"\"\nb: \"\\\"\\\"\"\nc: \"\\\"!x\\\"\"\nitems:\n  - \"\\\"p\\\"\"\n  - \"\\\"q\\\"\"\nkeep: !s \"keep\"\n"
+        );
+        let parsed = parse(&text).unwrap();
+        assert_eq!(dict_get(&parsed, "a"), Some(&Value::String("\"hello\"".into())));
+        assert_eq!(dict_get(&parsed, "b"), Some(&Value::String("\"\"".into())));
+        assert_eq!(dict_get(&parsed, "c"), Some(&Value::String("\"!x\"".into())));
+        assert_eq!(dict_get(&parsed, "keep"), Some(&Value::String("keep".into())));
     }
 
     #[test]
@@ -2037,7 +2223,7 @@ mod tests {
             (Value::Dict(vec![("a".into(), Value::String("0b10".into()))]), "a: !s 0b10\n"),
             (Value::Dict(vec![("a".into(), Value::String("0o755".into()))]), "a: !s 0o755\n"),
             (Value::Dict(vec![("a".into(), Value::String("Infinity".into()))]), "a: !s Infinity\n"),
-            (Value::Dict(vec![("a".into(), Value::String("\"8080\"".into()))]), "a: !s 8080\n"),
+            (Value::Dict(vec![("a".into(), Value::String("\"8080\"".into()))]), "a: \"\\\"8080\\\"\"\n"),
             (Value::Dict(vec![("items".into(), Value::List(vec![
                 Value::String("80".into()),
                 Value::String("443".into()),
@@ -2146,8 +2332,18 @@ custom_v: !sql SELECT * FROM users
         assert_eq!(dict_get(&doc, "str_plain"), Some(&Value::String("hello world".into())));
         assert_eq!(dict_get(&doc, "str_special"), Some(&Value::String("!not_a_tag".into())));
         assert_eq!(dict_get(&doc, "num_int"), Some(&Value::Int(42)));
-        assert_eq!(dict_get(&doc, "num_hex"), Some(&Value::Int(0xdeadbeef)));
-        assert_eq!(dict_get(&doc, "num_oct"), Some(&Value::Int(0o755)));
+        assert_eq!(
+            dict_get(&doc, "num_hex"),
+            Some(&Value::Tagged(Tagged { tag: "x".into(), value: "DEAD_BEEF".into() }))
+        );
+        assert_eq!(
+            dict_get(&doc, "num_oct"),
+            Some(&Value::Tagged(Tagged { tag: "o".into(), value: "755".into() }))
+        );
+        assert_eq!(
+            dict_get(&doc, "unix_v"),
+            Some(&Value::Tagged(Tagged { tag: "unix".into(), value: "1700000000".into() }))
+        );
         assert_eq!(dict_get(&doc, "flag_t"), Some(&Value::Bool(true)));
         assert_eq!(dict_get(&doc, "bytes_v"), Some(&Value::Bytes(vec![0xff, 0x00, 0xaa])));
         assert_eq!(dict_get(&doc, "b64_v"), Some(&Value::Bytes(vec![72, 101, 108, 108, 111])));
@@ -2343,7 +2539,8 @@ char_cp: !c U+4E2D
         assert_eq!(encode(&dict_a(Value::String("!x".into()))).unwrap(), "a: !s !x\n");
         assert_eq!(encode(&dict_a(Value::String("[]".into()))).unwrap(), "a: !s []\n");
         assert_eq!(encode(&dict_a(Value::String("{}".into()))).unwrap(), "a: !s {}\n");
-        assert_eq!(encode(&dict_a(Value::String("|foo".into()))).unwrap(), "a: !s |foo\n");
+        assert_eq!(encode(&dict_a(Value::String("|foo".into()))).unwrap(), "a: !s \"|foo\"\n");
+        assert_eq!(encode(&dict_a(Value::String("|".into()))).unwrap(), "a: !s \"|\"\n");
         assert_eq!(encode(&dict_a(Value::Int(123))).unwrap(), "a: !i 123\n");
         assert_eq!(encode(&dict_a(Value::Float(3.14))).unwrap(), "a: !f 3.14\n");
         assert_eq!(encode(&dict_a(Value::Bool(true))).unwrap(), "a: !b true\n");
