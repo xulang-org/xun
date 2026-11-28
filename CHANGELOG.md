@@ -30,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `testdata/conformance/` 共享测试集（4 个合法 round-trip 夹具 + 16 个非法语法边界夹具），已接入全部 7 语言测试套件
   - `bench/run_bench.py` 跨语言编码/解码吞吐基准脚本（根目录支持 `make bench`）
   - C 内存与未定义行为检查：`c/Makefile` 与根目录 `Makefile` 新增 `test-c-asan`（AddressSanitizer + UndefinedBehaviorSanitizer），并接入 GitHub Actions CI
-  - **新增 Xu 语言官方实现（`xu/`，`github.com/xulang-org/xun/xu`）**：完整支持 RFC-0001 / RFC-0002、20 种核心 Tag、自定义多行闭合符（`|SQL`/`|MD-`/`|MD+`）、`PB`/`PiB`、行尾 `#` 注释剥离、`O(N)` `push_str` / `push_byte` 缓冲编码与一致性测试，并接入 `make test-xu`、`bench_xu`（Decode **22.40 MB/s**、Encode **174.95 MB/s**）及 GitHub Actions CI
+  - **新增 Xu 语言官方实现（`xu/`，`github.com/xulang-org/xun/xu`）**：完整支持 RFC-0001 / RFC-0002、20 种核心 Tag、自定义多行闭合符（`|SQL`/`|MD-`/`|MD+`）、`PB`/`PiB`、行尾 `#` 注释剥离、单缓冲区 `buf` + 字节偏移 `(lo, hi)` 零切片解析与 `O(N)` 缓冲编码，并接入 `make test-xu`、`bench_xu`（Decode **135.56 MB/s**、Encode **403.53 MB/s**）及 GitHub Actions CI
 
 ### Changed
 
@@ -47,7 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Java**：20+ 正则提升为静态常量，`HEX_LOWER`/`HEX_UPPER`/`INDENTS` 查表，单 `StringBuilder` 合并编码器（Decode **10.36x**、Encode **3.91x**）
   - **JavaScript**：前置编译正则、尺寸单位表、`INDENTS` 与 256 项十六进制查表，多行块复用预处理缩进与代码切片（Decode **1.41x**、Encode **2.32x**）
   - **Python**：预编译 20+ 模块级正则、`parse()` ASCII 快路径免复制整篇文档、多行切分改用字符串替换切分（Decode **2.48x**、Encode **4.83x**）
-  - **Xu**：AOT 原生实现，单缓冲区 `push_str` / `push_byte` $O(N)$ 编码器与链表遍历，消除 `#internal/semver` 依赖（Decode **22.40 MB/s**、Encode **174.95 MB/s**）
+  - **Xu**：AOT 原生实现，重构为单 `buf` 字符串 Arena + 字节偏移 `(lo, hi)` + FNV-1a 键哈希与内联 ASCII UTF-8 单遍扫描，消除解析期短字符串切片/克隆风暴与重复 `split_tag`，编码器静态缩进表加无切片输出（Decode **135.56 MB/s** / **6.05x**、Encode **403.53 MB/s** / **2.31x**）
 - README 新增 KDL（HCL 继任者）对比章节（9 维度横向对比）
 - docs/ 目录新增 RFC 索引（`docs/README.md`）和设计哲学摘要
 - `encode()` 在 7 个语言中保持**纯输出**：不自动加 `end`、不自动用内联对象（RFC Phase 1）

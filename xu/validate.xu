@@ -1,145 +1,168 @@
 @"github.com/xulang-org/xun/xu"
 
-fn (d $&Doc) validate_tag(no int, tag string, text string) {
-    if tag == "s" || tag.len == 0 {
+fn (d $&Doc) validate_tag_span(no int, tlo int, thi int, xlo int, xhi int) {
+    tlen := thi - tlo
+    if tlen <= 0 {
         <<
     }
-    if tag == "b" {
-        if text == "true" || text == "false" {
+    c0 := d.buf[tlo] & 255
+    if tlen == 1 {
+        if c0 == 115 { // 's'
             <<
         }
-        d.fail(no, "!b allows only true or false")
-        <<
-    }
-    if tag == "i" {
-        if !valid_int(&text) {
-            d.fail(no, "invalid !i integer")
+        if c0 == 98 { // 'b'
+            xlen := xhi - xlo
+            if xlen == 4 && (d.buf[xlo] & 255) == 116 && (d.buf[xlo + 1] & 255) == 114 && (d.buf[xlo + 2] & 255) == 117 && (d.buf[xlo + 3] & 255) == 101 {
+                <<
+            }
+            if xlen == 5 && (d.buf[xlo] & 255) == 102 && (d.buf[xlo + 1] & 255) == 97 && (d.buf[xlo + 2] & 255) == 108 && (d.buf[xlo + 3] & 255) == 115 && (d.buf[xlo + 4] & 255) == 101 {
+                <<
+            }
+            d.fail(no, "!b allows only true or false")
+            <<
         }
-        <<
-    }
-    if tag == "n" {
-        if looks_float(&text) {
-            if !valid_float(&text) {
+        if c0 == 105 { // 'i'
+            if !valid_int_span(&d.buf, xlo, xhi) {
+                d.fail(no, "invalid !i integer")
+            }
+            <<
+        }
+        if c0 == 110 { // 'n'
+            if looks_float_span(&d.buf, xlo, xhi) {
+                if !valid_float_span(&d.buf, xlo, xhi) {
+                    d.fail(no, "invalid !n number")
+                }
+                <<
+            }
+            if !valid_int_span(&d.buf, xlo, xhi) {
                 d.fail(no, "invalid !n number")
             }
             <<
         }
-        if !valid_int(&text) {
-            d.fail(no, "invalid !n number")
+        if c0 == 102 { // 'f'
+            if !valid_float_span(&d.buf, xlo, xhi) {
+                d.fail(no, "invalid !f float")
+            }
+            <<
         }
-        <<
+        if c0 == 120 { // 'x'
+            if !valid_hex_int_span(&d.buf, xlo, xhi) {
+                d.fail(no, "invalid !x hex integer")
+            }
+            <<
+        }
+        if c0 == 111 { // 'o'
+            if !valid_octal_span(&d.buf, xlo, xhi) {
+                d.fail(no, "invalid !o octal")
+            }
+            <<
+        }
+        if c0 == 100 { // 'd'
+            if !valid_date_span(&d.buf, xlo, xhi) {
+                d.fail(no, "invalid !d date")
+            }
+            <<
+        }
+        if c0 == 116 { // 't'
+            if !valid_time_span(&d.buf, xlo, xhi) {
+                d.fail(no, "invalid !t time")
+            }
+            <<
+        }
+        if c0 == 99 { // 'c'
+            if !valid_char_span(&d.buf, xlo, xhi) {
+                d.fail(no, "invalid !c character")
+            }
+            <<
+        }
     }
-    if tag == "f" {
-        if !valid_float(&text) {
-            d.fail(no, "invalid !f float")
+    if tlen == 2 {
+        c1 := d.buf[tlo + 1] & 255
+        if c0 == 120 && c1 == 98 { // "xb"
+            if !valid_hex_bytes_span(&d.buf, xlo, xhi) {
+                d.fail(no, "invalid !xb hex bytes")
+            }
+            <<
         }
-        <<
+        if c0 == 100 && c1 == 116 { // "dt"
+            if !valid_datetime_span(&d.buf, xlo, xhi) {
+                d.fail(no, "invalid !dt datetime")
+            }
+            <<
+        }
+        if c0 == 116 && c1 == 122 { // "tz"
+            if !valid_tz_span(&d.buf, xlo, xhi) {
+                d.fail(no, "invalid !tz timezone")
+            }
+            <<
+        }
+        if c0 == 100 && c1 == 117 { // "du"
+            if !valid_duration_span(&d.buf, xlo, xhi) {
+                d.fail(no, "invalid !du duration")
+            }
+            <<
+        }
+        if c0 == 115 && c1 == 122 { // "sz"
+            if !valid_data_size_span(&d.buf, xlo, xhi) {
+                d.fail(no, "invalid !sz data size")
+            }
+            <<
+        }
+        if c0 == 105 && c1 == 112 { // "ip"
+            if !valid_ip_span(&d.buf, xlo, xhi) {
+                d.fail(no, "invalid !ip")
+            }
+            <<
+        }
     }
-    if tag == "x" {
-        if !valid_hex_int(&text) {
-            d.fail(no, "invalid !x hex integer")
+    if tlen == 3 {
+        c1 := d.buf[tlo + 1] & 255
+        c2 := d.buf[tlo + 2] & 255
+        if c0 == 118 && c1 == 101 && c2 == 114 { // "ver"
+            if !valid_ver_span(&d.buf, xlo, xhi) {
+                d.fail(no, "invalid !ver")
+            }
+            <<
         }
-        <<
+        if c0 == 98 && c1 == 54 && c2 == 52 { // "b64"
+            if !valid_b64_span(&d.buf, xlo, xhi) {
+                d.fail(no, "invalid !b64 base64")
+            }
+            <<
+        }
     }
-    if tag == "xb" {
-        if !valid_hex_bytes(&text) {
-            d.fail(no, "invalid !xb hex bytes")
+    if tlen == 4 {
+        c1 := d.buf[tlo + 1] & 255
+        c2 := d.buf[tlo + 2] & 255
+        c3 := d.buf[tlo + 3] & 255
+        if c0 == 117 && c1 == 110 && c2 == 105 && c3 == 120 { // "unix"
+            if !valid_unix_span(&d.buf, xlo, xhi) {
+                d.fail(no, "invalid !unix timestamp")
+            }
+            <<
         }
-        <<
-    }
-    if tag == "o" {
-        if !valid_octal(&text) {
-            d.fail(no, "invalid !o octal")
+        if c0 == 117 && c1 == 117 && c2 == 105 && c3 == 100 { // "uuid"
+            if !valid_uuid_span(&d.buf, xlo, xhi) {
+                d.fail(no, "invalid !uuid")
+            }
+            <<
         }
-        <<
-    }
-    if tag == "d" {
-        if !valid_date(&text) {
-            d.fail(no, "invalid !d date")
-        }
-        <<
-    }
-    if tag == "t" {
-        if !valid_time(&text) {
-            d.fail(no, "invalid !t time")
-        }
-        <<
-    }
-    if tag == "dt" {
-        if !valid_datetime(&text) {
-            d.fail(no, "invalid !dt datetime")
-        }
-        <<
-    }
-    if tag == "tz" {
-        if !valid_tz(&text) {
-            d.fail(no, "invalid !tz timezone")
-        }
-        <<
-    }
-    if tag == "du" {
-        if !valid_duration(&text) {
-            d.fail(no, "invalid !du duration")
-        }
-        <<
-    }
-    if tag == "sz" {
-        if !valid_data_size(&text) {
-            d.fail(no, "invalid !sz data size")
-        }
-        <<
-    }
-    if tag == "unix" {
-        if !valid_unix(&text) {
-            d.fail(no, "invalid !unix timestamp")
-        }
-        <<
-    }
-    if tag == "ver" {
-        if !valid_ver(&text) {
-            d.fail(no, "invalid !ver")
-        }
-        <<
-    }
-    if tag == "uuid" {
-        if !valid_uuid(&text) {
-            d.fail(no, "invalid !uuid")
-        }
-        <<
-    }
-    if tag == "ip" {
-        if !valid_ip(&text) {
-            d.fail(no, "invalid !ip")
-        }
-        <<
-    }
-    if tag == "b64" {
-        if !valid_b64(&text) {
-            d.fail(no, "invalid !b64 base64")
-        }
-        <<
-    }
-    if tag == "c" {
-        if !valid_char(&text) {
-            d.fail(no, "invalid !c character")
-        }
-        <<
     }
     // Custom tag: tag name must be a valid identifier
-    if !valid_tag_name(&tag) {
-        d.fail(no, "invalid type tag '!" + tag + "'")
+    if !valid_tag_name_span(&d.buf, tlo, thi) {
+        d.fail(no, "invalid type tag '!" + d.buf[tlo:thi] + "'")
     }
 }
 
-fn valid_tag_name(s &string) bool {
-    if s.len == 0 {
+fn valid_tag_name_span(s &string, lo int, hi int) bool {
+    if lo >= hi {
         << false
     }
-    b0 := s[0] & 255
+    b0 := s[lo] & 255
     if !is_alpha(b0) && b0 != 95 {
         << false
     }
-    for i in 1:s.len {
+    for i in lo + 1:hi {
         if !is_alphanumeric(s[i] & 255) {
             << false
         }
@@ -147,15 +170,15 @@ fn valid_tag_name(s &string) bool {
     << true
 }
 
-fn valid_underscores(s &string) bool {
-    if s.len == 0 {
+fn valid_underscores_span(s &string, lo int, hi int) bool {
+    if lo >= hi {
         << false
     }
-    if (s[0] & 255) == 95 || (s[s.len - 1] & 255) == 95 {
+    if (s[lo] & 255) == 95 || (s[hi - 1] & 255) == 95 {
         << false
     }
     $prev_us := false
-    for i in 0:s.len {
+    for i in lo:hi {
         if (s[i] & 255) == 95 {
             if prev_us {
                 << false
@@ -168,8 +191,8 @@ fn valid_underscores(s &string) bool {
     << true
 }
 
-fn looks_float(s &string) bool {
-    for i in 0:s.len {
+fn looks_float_span(s &string, lo int, hi int) bool {
+    for i in lo:hi {
         b := s[i] & 255
         if b == 46 || b == 101 || b == 69 {
             << true
@@ -178,20 +201,20 @@ fn looks_float(s &string) bool {
     << false
 }
 
-fn valid_int(s &string) bool {
-    if !valid_underscores(s) {
+fn valid_int_span(s &string, lo int, hi int) bool {
+    if !valid_underscores_span(s, lo, hi) {
         << false
     }
-    $i := 0
-    if (s[0] & 255) == 45 {
-        i = 1
-        if s.len == 1 {
+    $i := lo
+    if (s[lo] & 255) == 45 {
+        i = lo + 1
+        if i >= hi {
             << false
         }
     }
     $digit_count := 0
     $first_digit := 0
-    while i < s.len {
+    while i < hi {
         c := s[i] & 255
         if c == 95 {
             if digit_count == 0 {
@@ -217,19 +240,19 @@ fn valid_int(s &string) bool {
     << true
 }
 
-fn valid_float(s &string) bool {
-    if !valid_underscores(s) {
+fn valid_float_span(s &string, lo int, hi int) bool {
+    if !valid_underscores_span(s, lo, hi) {
         << false
     }
-    $i := 0
-    if (s[0] & 255) == 45 {
-        i = 1
-        if i >= s.len {
+    $i := lo
+    if (s[lo] & 255) == 45 {
+        i = lo + 1
+        if i >= hi {
             << false
         }
     }
     $int_digits := 0
-    while i < s.len {
+    while i < hi {
         c := s[i] & 255
         if is_digit(c) {
             int_digits += 1
@@ -246,11 +269,11 @@ fn valid_float(s &string) bool {
         << false
     }
     $has_dot_or_exp := false
-    if i < s.len && (s[i] & 255) == 46 { // '.'
+    if i < hi && (s[i] & 255) == 46 { // '.'
         has_dot_or_exp = true
         i += 1
         $frac_digits := 0
-        while i < s.len {
+        while i < hi {
             c := s[i] & 255
             if is_digit(c) {
                 frac_digits += 1
@@ -267,14 +290,14 @@ fn valid_float(s &string) bool {
             << false
         }
     }
-    if i < s.len && ((s[i] & 255) == 101 || (s[i] & 255) == 69) {
+    if i < hi && ((s[i] & 255) == 101 || (s[i] & 255) == 69) {
         has_dot_or_exp = true
         i += 1
-        if i < s.len && ((s[i] & 255) == 43 || (s[i] & 255) == 45) {
+        if i < hi && ((s[i] & 255) == 43 || (s[i] & 255) == 45) {
             i += 1
         }
         $exp_digits := 0
-        while i < s.len {
+        while i < hi {
             c := s[i] & 255
             if is_digit(c) {
                 exp_digits += 1
@@ -291,15 +314,15 @@ fn valid_float(s &string) bool {
             << false
         }
     }
-    << has_dot_or_exp && i == s.len
+    << has_dot_or_exp && i == hi
 }
 
-fn valid_hex_int(s &string) bool {
-    if !valid_underscores(s) {
+fn valid_hex_int_span(s &string, lo int, hi int) bool {
+    if !valid_underscores_span(s, lo, hi) {
         << false
     }
     $cnt := 0
-    for i in 0:s.len {
+    for i in lo:hi {
         c := s[i] & 255
         if c != 95 {
             if !is_hex(c) {
@@ -311,12 +334,12 @@ fn valid_hex_int(s &string) bool {
     << cnt > 0
 }
 
-fn valid_hex_bytes(s &string) bool {
-    if !valid_underscores(s) {
+fn valid_hex_bytes_span(s &string, lo int, hi int) bool {
+    if !valid_underscores_span(s, lo, hi) {
         << false
     }
     $cnt := 0
-    for i in 0:s.len {
+    for i in lo:hi {
         c := s[i] & 255
         if c != 95 {
             if !is_hex(c) {
@@ -328,11 +351,11 @@ fn valid_hex_bytes(s &string) bool {
     << cnt > 0 && cnt % 2 == 0
 }
 
-fn valid_octal(s &string) bool {
-    if s.len == 0 {
+fn valid_octal_span(s &string, lo int, hi int) bool {
+    if lo >= hi {
         << false
     }
-    for i in 0:s.len {
+    for i in lo:hi {
         c := s[i] & 255
         if c < 48 || c > 55 {
             << false
@@ -341,13 +364,13 @@ fn valid_octal(s &string) bool {
     << true
 }
 
-fn valid_ver(s &string) bool {
-    if s.len == 0 {
+fn valid_ver_span(s &string, lo int, hi int) bool {
+    if lo >= hi {
         << false
     }
     $seg_digits := 0
-    $i := 0
-    while i < s.len {
+    $i := lo
+    while i < hi {
         b := s[i] & 255
         if is_digit(b) {
             seg_digits += 1
@@ -367,15 +390,15 @@ fn valid_ver(s &string) bool {
     if seg_digits == 0 {
         << false
     }
-    if i == s.len {
+    if i == hi {
         << true
     }
     if (s[i] & 255) == 45 { // prerelease suffix '-...'
         i += 1
-        if i >= s.len {
+        if i >= hi {
             << false
         }
-        while i < s.len {
+        while i < hi {
             b := s[i] & 255
             if !is_alphanumeric(b) && b != 46 && b != 45 {
                 << false
@@ -387,7 +410,7 @@ fn valid_ver(s &string) bool {
     << false
 }
 
-fn digits_range(s &string, lo int, hi int) bool {
+fn digits_range_span(s &string, lo int, hi int) bool {
     if lo >= hi || hi > s.len {
         << false
     }
@@ -399,84 +422,89 @@ fn digits_range(s &string, lo int, hi int) bool {
     << true
 }
 
-fn valid_date(s &string) bool {
-    if s.len != 10 {
+fn valid_date_span(s &string, lo int, hi int) bool {
+    if hi - lo != 10 {
         << false
     }
-    if (s[4] & 255) != 45 || (s[7] & 255) != 45 {
+    if (s[lo + 4] & 255) != 45 || (s[lo + 7] & 255) != 45 {
         << false
     }
-    << digits_range(s, 0, 4) && digits_range(s, 5, 7) && digits_range(s, 8, 10)
+    << digits_range_span(s, lo, lo + 4) && digits_range_span(s, lo + 5, lo + 7) && digits_range_span(s, lo + 8, lo + 10)
 }
 
-fn valid_time(s &string) bool {
-    if s.len < 5 {
+fn valid_time_span(s &string, lo int, hi int) bool {
+    n := hi - lo
+    if n < 5 {
         << false
     }
-    if !digits_range(s, 0, 2) || (s[2] & 255) != 58 || !digits_range(s, 3, 5) {
+    if !digits_range_span(s, lo, lo + 2) || (s[lo + 2] & 255) != 58 || !digits_range_span(s, lo + 3, lo + 5) {
         << false
     }
-    if s.len == 5 {
+    if n == 5 {
         << true
     }
-    if s.len < 8 || (s[5] & 255) != 58 || !digits_range(s, 6, 8) {
+    if n < 8 || (s[lo + 5] & 255) != 58 || !digits_range_span(s, lo + 6, lo + 8) {
         << false
     }
-    if s.len == 8 {
+    if n == 8 {
         << true
     }
-    if (s[8] & 255) != 46 || s.len == 9 {
+    if (s[lo + 8] & 255) != 46 || n == 9 {
         << false
     }
-    << digits_range(s, 9, s.len)
+    << digits_range_span(s, lo + 9, hi)
 }
 
-fn valid_tz_offset(s &string) bool {
-    if s.len != 6 {
+fn valid_tz_offset_span(s &string, lo int, hi int) bool {
+    if hi - lo != 6 {
         << false
     }
-    b0 := s[0] & 255
+    b0 := s[lo] & 255
     if b0 != 43 && b0 != 45 {
         << false
     }
-    if (s[3] & 255) != 58 {
+    if (s[lo + 3] & 255) != 58 {
         << false
     }
-    << digits_range(s, 1, 3) && digits_range(s, 4, 6)
+    << digits_range_span(s, lo + 1, lo + 3) && digits_range_span(s, lo + 4, lo + 6)
 }
 
-fn valid_datetime(s &string) bool {
-    if s.len < 20 || (s[10] & 255) != 84 { // 'T'
+fn valid_datetime_span(s &string, lo int, hi int) bool {
+    n := hi - lo
+    if n < 20 || (s[lo + 10] & 255) != 84 { // 'T'
         << false
     }
-    d_part := s[0:10]
-    if !valid_date(&d_part) {
+    if !valid_date_span(s, lo, lo + 10) {
         << false
     }
-    last := s[s.len - 1] & 255
+    last := s[hi - 1] & 255
     if last == 90 { // 'Z'
-        t_part := s[11:s.len - 1]
-        << valid_time(&t_part)
+        << valid_time_span(s, lo + 11, hi - 1)
     }
-    if s.len >= 25 {
-        off_start := s.len - 6
+    if n >= 25 {
+        off_start := hi - 6
         b := s[off_start] & 255
         if b == 43 || b == 45 {
-            t_part := s[11:off_start]
-            off_part := s[off_start:s.len]
-            << valid_time(&t_part) && valid_tz_offset(&off_part)
+            << valid_time_span(s, lo + 11, off_start) && valid_tz_offset_span(s, off_start, hi)
         }
     }
     << false
 }
 
-fn valid_tz(s &string) bool {
-    if *s == "Z" || *s == "UTC" || valid_tz_offset(s) {
+fn valid_tz_span(s &string, lo int, hi int) bool {
+    n := hi - lo
+    if n == 1 && (s[lo] & 255) == 90 { // "Z"
+        << true
+    }
+    if n == 3 && (s[lo] & 255) == 85 && (s[lo + 1] & 255) == 84 && (s[lo + 2] & 255) == 67 { // "UTC"
+        << true
+    }
+    if valid_tz_offset_span(s, lo, hi) {
         << true
     }
     // ^[A-Za-z_]+(/[A-Za-z0-9_+-]+)+$
-    $i := 0
-    while i < s.len {
+    $i := lo
+    while i < hi {
         b := s[i] & 255
         if is_alpha(b) || b == 95 {
             i += 1
@@ -484,13 +512,13 @@ fn valid_tz(s &string) bool {
             <-
         }
     }
-    if i == 0 || i >= s.len || (s[i] & 255) != 47 {
+    if i == lo || i >= hi || (s[i] & 255) != 47 {
         << false
     }
-    while i < s.len && (s[i] & 255) == 47 {
+    while i < hi && (s[i] & 255) == 47 {
         i += 1
         $seg := 0
-        while i < s.len {
+        while i < hi {
             b := s[i] & 255
             if is_alphanumeric(b) || b == 45 || b == 43 {
                 seg += 1
@@ -503,19 +531,19 @@ fn valid_tz(s &string) bool {
             << false
         }
     }
-    << i == s.len
+    << i == hi
 }
 
-fn valid_duration(s &string) bool {
-    if s.len == 0 {
+fn valid_duration_span(s &string, lo int, hi int) bool {
+    if lo >= hi {
         << false
     }
-    $i := 0
+    $i := lo
     $matched := false
     // (\d+d)?
     st_d := i
-    while i < s.len && is_digit(s[i] & 255) { i += 1 }
-    if i > st_d && i < s.len && (s[i] & 255) == 100 {
+    while i < hi && is_digit(s[i] & 255) { i += 1 }
+    if i > st_d && i < hi && (s[i] & 255) == 100 {
         matched = true
         i += 1
     } else {
@@ -523,8 +551,8 @@ fn valid_duration(s &string) bool {
     }
     // (\d+h)?
     st_h := i
-    while i < s.len && is_digit(s[i] & 255) { i += 1 }
-    if i > st_h && i < s.len && (s[i] & 255) == 104 {
+    while i < hi && is_digit(s[i] & 255) { i += 1 }
+    if i > st_h && i < hi && (s[i] & 255) == 104 {
         matched = true
         i += 1
     } else {
@@ -532,8 +560,8 @@ fn valid_duration(s &string) bool {
     }
     // (\d+m)? without stealing 'ms'
     st_m := i
-    while i < s.len && is_digit(s[i] & 255) { i += 1 }
-    if i > st_m && i < s.len && (s[i] & 255) == 109 && (i + 1 >= s.len || (s[i + 1] & 255) != 115) {
+    while i < hi && is_digit(s[i] & 255) { i += 1 }
+    if i > st_m && i < hi && (s[i] & 255) == 109 && (i + 1 >= hi || (s[i + 1] & 255) != 115) {
         matched = true
         i += 1
     } else {
@@ -541,12 +569,12 @@ fn valid_duration(s &string) bool {
     }
     // (\d+(?:\.\d+)?s)?
     st_s := i
-    while i < s.len && is_digit(s[i] & 255) { i += 1 }
-    if i > st_s && i + 1 < s.len && (s[i] & 255) == 46 && is_digit(s[i + 1] & 255) {
+    while i < hi && is_digit(s[i] & 255) { i += 1 }
+    if i > st_s && i + 1 < hi && (s[i] & 255) == 46 && is_digit(s[i + 1] & 255) {
         i += 1
-        while i < s.len && is_digit(s[i] & 255) { i += 1 }
+        while i < hi && is_digit(s[i] & 255) { i += 1 }
     }
-    if i > st_s && i < s.len && (s[i] & 255) == 115 {
+    if i > st_s && i < hi && (s[i] & 255) == 115 {
         matched = true
         i += 1
     } else {
@@ -554,32 +582,32 @@ fn valid_duration(s &string) bool {
     }
     // (\d+(?:\.\d+)?ms)?
     st_ms := i
-    while i < s.len && is_digit(s[i] & 255) { i += 1 }
-    if i > st_ms && i + 1 < s.len && (s[i] & 255) == 46 && is_digit(s[i + 1] & 255) {
+    while i < hi && is_digit(s[i] & 255) { i += 1 }
+    if i > st_ms && i + 1 < hi && (s[i] & 255) == 46 && is_digit(s[i + 1] & 255) {
         i += 1
-        while i < s.len && is_digit(s[i] & 255) { i += 1 }
+        while i < hi && is_digit(s[i] & 255) { i += 1 }
     }
-    if i > st_ms && i + 1 < s.len && (s[i] & 255) == 109 && (s[i + 1] & 255) == 115 {
+    if i > st_ms && i + 1 < hi && (s[i] & 255) == 109 && (s[i + 1] & 255) == 115 {
         matched = true
         i += 2
     } else {
         i = st_ms
     }
-    << matched && i == s.len
+    << matched && i == hi
 }
 
-fn valid_data_size(s &string) bool {
-    $i := 0
-    while i < s.len && is_digit(s[i] & 255) {
+fn valid_data_size_span(s &string, lo int, hi int) bool {
+    $i := lo
+    while i < hi && is_digit(s[i] & 255) {
         i += 1
     }
-    if i == 0 {
+    if i == lo {
         << false
     }
-    if i < s.len && (s[i] & 255) == 46 {
+    if i < hi && (s[i] & 255) == 46 {
         i += 1
         $f := 0
-        while i < s.len && is_digit(s[i] & 255) {
+        while i < hi && is_digit(s[i] & 255) {
             f += 1
             i += 1
         }
@@ -587,24 +615,44 @@ fn valid_data_size(s &string) bool {
             << false
         }
     }
-    unit := (*s)[i:s.len]
-    << unit == "B" || unit == "KB" || unit == "MB" || unit == "GB" || unit == "TB" || unit == "PB" || unit == "KiB" || unit == "MiB" || unit == "GiB" || unit == "TiB" || unit == "PiB"
+    ulen := hi - i
+    if ulen == 1 {
+        << (s[i] & 255) == 66 // 'B'
+    }
+    if ulen == 2 {
+        u0 := s[i] & 255
+        u1 := s[i + 1] & 255
+        if u1 != 66 { // 'B'
+            << false
+        }
+        << u0 == 75 || u0 == 77 || u0 == 71 || u0 == 84 || u0 == 80 // K, M, G, T, P
+    }
+    if ulen == 3 {
+        u0 := s[i] & 255
+        u1 := s[i + 1] & 255
+        u2 := s[i + 2] & 255
+        if u1 != 105 || u2 != 66 { // "iB"
+            << false
+        }
+        << u0 == 75 || u0 == 77 || u0 == 71 || u0 == 84 || u0 == 80 // K, M, G, T, P
+    }
+    << false
 }
 
-fn valid_unix(s &string) bool {
-    if !valid_underscores(s) {
+fn valid_unix_span(s &string, lo int, hi int) bool {
+    if !valid_underscores_span(s, lo, hi) {
         << false
     }
-    $i := 0
-    if (s[0] & 255) == 45 {
-        i = 1
-        if i >= s.len {
+    $i := lo
+    if (s[lo] & 255) == 45 {
+        i = lo + 1
+        if i >= hi {
             << false
         }
     }
     $digits := 0
     $first_d := 0
-    while i < s.len {
+    while i < hi {
         c := s[i] & 255
         if is_digit(c) {
             if digits == 0 {
@@ -626,7 +674,7 @@ fn valid_unix(s &string) bool {
     if digits == 0 || (digits > 1 && first_d == 48) {
         << false
     }
-    if i == s.len {
+    if i == hi {
         << true
     }
     if (s[i] & 255) != 46 {
@@ -634,7 +682,7 @@ fn valid_unix(s &string) bool {
     }
     i += 1
     $frac := 0
-    while i < s.len {
+    while i < hi {
         c := s[i] & 255
         if is_digit(c) {
             frac += 1
@@ -653,16 +701,16 @@ fn valid_unix(s &string) bool {
     << frac > 0
 }
 
-fn valid_uuid(s &string) bool {
-    if s.len != 36 {
+fn valid_uuid_span(s &string, lo int, hi int) bool {
+    if hi - lo != 36 {
         << false
     }
-    if (s[8] & 255) != 45 || (s[13] & 255) != 45 || (s[18] & 255) != 45 || (s[23] & 255) != 45 {
+    if (s[lo + 8] & 255) != 45 || (s[lo + 13] & 255) != 45 || (s[lo + 18] & 255) != 45 || (s[lo + 23] & 255) != 45 {
         << false
     }
-    for i in 0:36 {
-        if i != 8 && i != 13 && i != 18 && i != 23 {
-            if !is_hex(s[i] & 255) {
+    for k in 0:36 {
+        if k != 8 && k != 13 && k != 18 && k != 23 {
+            if !is_hex(s[lo + k] & 255) {
                 << false
             }
         }
@@ -670,24 +718,24 @@ fn valid_uuid(s &string) bool {
     << true
 }
 
-fn valid_ip(s &string) bool {
-    if s.len == 0 {
+fn valid_ip_span(s &string, lo int, hi int) bool {
+    if lo >= hi {
         << false
     }
     $has_colon := false
-    for i in 0:s.len {
+    for i in lo:hi {
         if (s[i] & 255) == 58 {
             has_colon = true
             <-
         }
     }
     if !has_colon {
-        $i := 0
+        $i := lo
         for seg in 0:4 {
             $d := 0
             $val := 0
             $first := 0
-            while i < s.len && is_digit(s[i] & 255) {
+            while i < hi && is_digit(s[i] & 255) {
                 c := s[i] & 255
                 if d == 0 {
                     first = c
@@ -703,20 +751,20 @@ fn valid_ip(s &string) bool {
                 << false
             }
             if seg < 3 {
-                if i >= s.len || (s[i] & 255) != 46 {
+                if i >= hi || (s[i] & 255) != 46 {
                     << false
                 }
                 i += 1
             }
         }
-        << i == s.len
+        << i == hi
     }
     // IPv6
     $parts := 1
     $empty := 0
     $seg_len := 0
     $col_run := 0
-    for i in 0:s.len {
+    for i in lo:hi {
         c := s[i] & 255
         if c == 46 {
             << false
@@ -748,11 +796,11 @@ fn valid_ip(s &string) bool {
     << parts >= 3 && parts <= 8 && empty <= 2
 }
 
-fn valid_b64(s &string) bool {
+fn valid_b64_span(s &string, lo int, hi int) bool {
     $clean_len := 0
     $pad := 0
     $saw_pad := false
-    for i in 0:s.len {
+    for i in lo:hi {
         b := s[i] & 255
         if b == 32 || b == 9 || b == 10 || b == 13 {
             ->
@@ -774,15 +822,16 @@ fn valid_b64(s &string) bool {
     << clean_len > 0 && clean_len % 4 == 0 && pad <= 2
 }
 
-fn valid_char(s &string) bool {
-    if has_prefix(s, "U+") {
-        rest := (*s)[2:s.len]
-        if rest.len < 4 || rest.len > 6 {
+fn valid_char_span(s &string, lo int, hi int) bool {
+    n := hi - lo
+    if n >= 2 && (s[lo] & 255) == 85 && (s[lo + 1] & 255) == 43 { // "U+"
+        rlen := hi - (lo + 2)
+        if rlen < 4 || rlen > 6 {
             << false
         }
         $cp := 0
-        for i in 0:rest.len {
-            c := rest[i] & 255
+        for i in lo + 2:hi {
+            c := s[i] & 255
             if !is_hex(c) {
                 << false
             }
@@ -800,10 +849,10 @@ fn valid_char(s &string) bool {
         }
         << cp <= 1114111
     }
-    if s.len == 0 {
+    if n <= 0 {
         << false
     }
-    b0 := s[0] & 255
+    b0 := s[lo] & 255
     $expect_len := 1
     if (b0 & 128) == 0 {
         expect_len = 1
@@ -822,5 +871,5 @@ fn valid_char(s &string) bool {
             }
         }
     }
-    << s.len == expect_len
+    << n == expect_len
 }
