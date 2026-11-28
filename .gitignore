@@ -1,0 +1,10 @@
+/rust/target/
+/python/.pytest_cache/
+/python/**/*.egg-info/
+/java/build/
+/c/xun_test
+/c/*.dSYM/
+*.dSYM/
+**/__pycache__/
+*.pyc
+.DS_Store
