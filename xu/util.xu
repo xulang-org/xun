@@ -1,0 +1,264 @@
+@"github.com/xulang-org/xun/xu"
+
+struct QuotedPrefix {
+    key string
+    end int
+}
+
+fn strip_us(s &string) string {
+    $has_us := false
+    for i in 0:s.len {
+        if (s[i] & 255) == 95 {
+            has_us = true
+            <-
+        }
+    }
+    if !has_us {
+        << *s + ""
+    }
+    $out := ""
+    ro := $&out
+    for i in 0:s.len {
+        b := s[i] & 255
+        if b != 95 { // '_'
+            ro.push_byte(b)
+        }
+    }
+    << out
+}
+
+fn is_hex(c int) bool {
+    if c >= 48 && c <= 57 {
+        << true
+    }
+    if c >= 97 && c <= 102 {
+        << true
+    }
+    if c >= 65 && c <= 70 {
+        << true
+    }
+    << false
+}
+
+fn is_digit(c int) bool {
+    << c >= 48 && c <= 57
+}
+
+fn is_alpha(c int) bool {
+    if c >= 65 && c <= 90 {
+        << true
+    }
+    if c >= 97 && c <= 122 {
+        << true
+    }
+    << false
+}
+
+fn is_alphanumeric(c int) bool {
+    << is_alpha(c) || is_digit(c) || c == 95
+}
+
+fn has_newline(s &string) bool {
+    for i in 0:s.len {
+        b := s[i] & 255
+        if b == 10 || b == 13 {
+            << true
+        }
+    }
+    << false
+}
+
+fn str_contains(s &string, sub &string) bool {
+    if sub.len == 0 {
+        << true
+    }
+    if s.len < sub.len {
+        << false
+    }
+    lim := s.len - sub.len
+    for i in 0:lim + 1 {
+        $matched := true
+        for j in 0:sub.len {
+            if s[i + j] != sub[j] {
+                matched = false
+                ->
+            }
+        }
+        if matched {
+            << true
+        }
+    }
+    << false
+}
+
+fn write_quoted_str(out $&string, s &string) {
+    out.push_byte(34) // '"'
+    $start := 0
+    for i in 0:s.len {
+        b := s[i] & 255
+        if b == 92 || b == 34 {
+            if i > start {
+                out.push_str((*s)[start:i])
+            }
+            if b == 92 {
+                out.push_str("\\\\")
+            } else {
+                out.push_str("\\\"")
+            }
+            start = i + 1
+        }
+    }
+    if start < s.len {
+        out.push_str((*s)[start:s.len])
+    }
+    out.push_byte(34)
+}
+
+fn (d $&Doc) parse_quoted_prefix(no int, s &string) QuotedPrefix {
+    if s.len == 0 || (s[0] & 255) != 34 {
+        d.fail(no, "quoted string must start with '\"'")
+        << QuotedPrefix{key: "", end: 0}
+    }
+    $out := ""
+    ro := $&out
+    $i := 1
+    while i < s.len {
+        b := s[i] & 255
+        if b == 92 { // '\'
+            if i + 1 >= s.len {
+                d.fail(no, "unclosed escape in quoted string")
+                << QuotedPrefix{key: "", end: 0}
+            }
+            nxt := s[i + 1] & 255
+            if nxt == 34 || nxt == 92 {
+                ro.push_byte(nxt)
+                i += 2
+            } else {
+                d.fail(no, "invalid escape in quoted string")
+                << QuotedPrefix{key: "", end: 0}
+            }
+        } else {
+            if b == 34 { // '"'
+                << QuotedPrefix{key: out, end: i + 1}
+            }
+            ro.push_byte(b)
+            i += 1
+        }
+    }
+    d.fail(no, "unclosed quoted string")
+    << QuotedPrefix{key: "", end: 0}
+}
+
+fn is_ascii_ws(b int) bool {
+    << b == 32 || b == 9 || b == 10 || b == 13 || b == 11 || b == 12
+}
+
+fn needs_quote(s &string, controls bool) bool {
+    if s.len == 0 {
+        << false
+    }
+    if controls && ((s[0] & 255) == 124) {
+        << true
+    }
+    if is_ascii_ws(s[0] & 255) || is_ascii_ws(s[s.len - 1] & 255) {
+        << true
+    }
+    if (s[0] & 255) == 35 { // starts with '#'
+        << true
+    }
+    for i in 0:s.len {
+        b := s[i] & 255
+        if b == 34 || b == 92 { // '"' or '\'
+            << true
+        }
+        if b == 58 && i + 1 < s.len && (s[i + 1] & 255) == 32 { // ': '
+            << true
+        }
+        if b == 32 && i + 1 < s.len && (s[i + 1] & 255) == 35 { // ' #'
+            << true
+        }
+    }
+    if (s[s.len - 1] & 255) == 58 && s.len > 1 { // ends with ':'
+        << true
+    }
+    << false
+}
+
+fn looks_like_number(s &string) bool {
+    $lo := 0
+    $hi := s.len
+    while lo < hi && is_ascii_ws(s[lo] & 255) { lo += 1 }
+    while hi > lo && is_ascii_ws(s[hi - 1] & 255) { hi -= 1 }
+    if lo >= hi {
+        << false
+    }
+    if (s[lo] & 255) == 43 || (s[lo] & 255) == 45 {
+        lo += 1
+        if lo >= hi {
+            << false
+        }
+    }
+    sub := (*s)[lo:hi]
+    if sub == "Infinity" {
+        << true
+    }
+    if sub.len >= 3 && (sub[0] & 255) == 48 {
+        p := sub[1] & 255
+        if p == 120 || p == 88 { // 0x / 0X
+            for k in 2:sub.len {
+                if !is_hex(sub[k] & 255) { << false }
+            }
+            << true
+        }
+        if p == 98 || p == 66 { // 0b / 0B
+            for k in 2:sub.len {
+                b := sub[k] & 255
+                if b != 48 && b != 49 { << false }
+            }
+            << true
+        }
+        if p == 111 || p == 79 { // 0o / 0O
+            for k in 2:sub.len {
+                b := sub[k] & 255
+                if b < 48 || b > 55 { << false }
+            }
+            << true
+        }
+    }
+    $i := 0
+    $saw_digit := false
+    if i < sub.len && (sub[i] & 255) == 46 {
+        i += 1
+        while i < sub.len && is_digit(sub[i] & 255) {
+            saw_digit = true
+            i += 1
+        }
+    } else {
+        while i < sub.len && is_digit(sub[i] & 255) {
+            saw_digit = true
+            i += 1
+        }
+        if i < sub.len && (sub[i] & 255) == 46 {
+            i += 1
+            while i < sub.len && is_digit(sub[i] & 255) {
+                i += 1
+            }
+        }
+    }
+    if !saw_digit {
+        << false
+    }
+    if i < sub.len && ((sub[i] & 255) == 101 || (sub[i] & 255) == 69) {
+        i += 1
+        if i < sub.len && ((sub[i] & 255) == 43 || (sub[i] & 255) == 45) {
+            i += 1
+        }
+        if i >= sub.len || !is_digit(sub[i] & 255) {
+            << false
+        }
+        while i < sub.len && is_digit(sub[i] & 255) {
+            i += 1
+        }
+    }
+    << i == sub.len
+}

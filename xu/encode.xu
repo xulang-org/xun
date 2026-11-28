@@ -1,0 +1,250 @@
+@"github.com/xulang-org/xun/xu"
+
+pub fn encode(d &Doc) string {
+    << d.to_xun()
+}
+
+pub fn (d Doc) to_xun() string {
+    if d.root_idx < 0 || d.kinds.len == 0 {
+        << ""
+    }
+    $out := ""
+    d.write_node($&out, d.root_idx, 0)
+    << out
+}
+
+fn (d Doc) write_node(out $&string, n int, depth int) {
+    if n < 0 || n >= d.kinds.len {
+        <<
+    }
+    k := d.kinds[n]
+    if k == KIND_DICT {
+        d.write_dict(out, n, depth)
+        <<
+    }
+    if k == KIND_LIST {
+        d.write_list(out, n, depth)
+        <<
+    }
+    if k == KIND_SCALAR {
+        tag := d.tags[n]
+        txt := d.texts[n]
+        if tag.len > 0 {
+            out.push_byte(33) // '!'
+            out.push_str(tag + "")
+            out.push_byte(32) // ' '
+        }
+        out.push_str(txt + "")
+        out.push_byte(10)
+    }
+}
+
+fn write_indent(out $&string, depth int) {
+    if depth <= 0 {
+        <<
+    }
+    sp := "                                                                                                                                "
+    $need := depth * 2
+    while need > 0 {
+        $chunk := need
+        if chunk > sp.len {
+            chunk = sp.len
+        }
+        out.push_str(sp[0:chunk])
+        need -= chunk
+    }
+}
+
+fn write_scalar_value(out $&string, tag &string, val &string) {
+    if tag.len > 0 {
+        out.push_byte(33) // '!'
+        out.push_str(*tag)
+        out.push_byte(32)
+        out.push_str(*val)
+        <<
+    }
+    if looks_like_number(val) || has_prefix(val, "!") || has_prefix(val, "|") || *val == "[]" || *val == "{}" {
+        out.push_str("!s ")
+    }
+    if needs_quote(val, true) {
+        write_quoted_str(out, val)
+    } else {
+        out.push_str(*val)
+    }
+}
+
+fn write_multiline_body(out $&string, depth int, val &string) {
+    $start := 0
+    for i in 0:val.len {
+        if (val[i] & 255) == 10 { // '\n'
+            $end := i
+            if end > start && (val[end - 1] & 255) == 13 { // '\r'
+                end -= 1
+            }
+            write_indent(out, depth + 1)
+            if end > start {
+                out.push_str((*val)[start:end])
+            }
+            out.push_byte(10)
+            start = i + 1
+        }
+    }
+    $tail_end := val.len
+    if tail_end > start && (val[tail_end - 1] & 255) == 13 {
+        tail_end -= 1
+    }
+    write_indent(out, depth + 1)
+    if tail_end > start {
+        out.push_str((*val)[start:tail_end])
+    }
+    out.push_byte(10)
+    write_indent(out, depth)
+    out.push_str("|\n")
+}
+
+fn (d Doc) write_dict(out $&string, n int, depth int) {
+    $cur := d.firsts[n]
+    while cur >= 0 {
+        write_indent(out, depth)
+        raw_key := d.keys[cur]
+        if needs_quote(&raw_key, false) {
+            write_quoted_str(out, &raw_key)
+        } else {
+            out.push_str(raw_key + "")
+        }
+        out.push_byte(58) // ':'
+        d.write_entry_value(out, cur, depth)
+        cur = d.nexts[cur]
+    }
+}
+
+fn (d Doc) write_entry_value(out $&string, c int, depth int) {
+    ckind := d.kinds[c]
+    if ckind == KIND_DICT {
+        if d.firsts[c] < 0 {
+            out.push_str(" {}\n")
+        } else {
+            out.push_byte(10)
+            d.write_dict(out, c, depth + 1)
+        }
+        <<
+    }
+    if ckind == KIND_LIST {
+        d.write_list_child(out, c, depth + 1)
+        <<
+    }
+    tag := d.tags[c]
+    val := d.texts[c]
+    if has_newline(&val) {
+        if tag.len > 0 && tag != "s" {
+            out.push_str(" !")
+            out.push_str(tag + "")
+            out.push_str(" |\n")
+        } else {
+            out.push_str(" |\n")
+        }
+        write_multiline_body(out, depth, &val)
+        <<
+    }
+    if tag.len == 0 && val.len == 0 {
+        out.push_byte(10)
+        <<
+    }
+    out.push_byte(32)
+    $eff_tag := tag + ""
+    if eff_tag == "s" {
+        eff_tag = ""
+    }
+    write_scalar_value(out, &eff_tag, &val)
+    out.push_byte(10)
+}
+
+fn (d Doc) write_list(out $&string, n int, depth int) {
+    item_tag := d.tags[n]
+    $cur := d.firsts[n]
+    while cur >= 0 {
+        write_indent(out, depth)
+        out.push_byte(45) // '-'
+        if item_tag.len > 0 && d.kinds[cur] == KIND_SCALAR {
+            tag := d.tags[cur]
+            val := d.texts[cur]
+            if has_newline(&val) {
+                out.push_str(" !")
+                out.push_str(tag + "")
+                out.push_str(" |\n")
+                write_multiline_body(out, depth, &val)
+            } else {
+                out.push_byte(32)
+                write_scalar_value(out, &tag, &val)
+                out.push_byte(10)
+            }
+        } else {
+            d.write_entry_value(out, cur, depth)
+        }
+        cur = d.nexts[cur]
+    }
+}
+
+fn (d Doc) can_encode_compact_list(n int, tag &string) bool {
+    if tag.len == 0 || *tag == "s" || d.firsts[n] < 0 {
+        << false
+    }
+    $cur := d.firsts[n]
+    while cur >= 0 {
+        if d.kinds[cur] != KIND_SCALAR || d.tags[cur] != *tag {
+            << false
+        }
+        txt := d.texts[cur]
+        if txt.len == 0 || has_newline(&txt) || needs_quote(&txt, true) {
+            << false
+        }
+        for i in 0:txt.len {
+            b := txt[i] & 255
+            if b == 44 || b == 91 || b == 93 {
+                << false
+            }
+        }
+        cur = d.nexts[cur]
+    }
+    << true
+}
+
+fn (d Doc) write_list_child(out $&string, n int, depth int) {
+    tag := d.tags[n]
+    if tag.len > 0 && d.firsts[n] < 0 {
+        out.push_str(" !")
+        out.push_str(tag + "")
+        out.push_str("[]\n")
+        <<
+    }
+    if tag.len > 0 && d.can_encode_compact_list(n, &tag) {
+        out.push_str(" !")
+        out.push_str(tag + "")
+        out.push_byte(91) // '['
+        $cur := d.firsts[n]
+        $first := true
+        while cur >= 0 {
+            if !first {
+                out.push_str(", ")
+            }
+            first = false
+            out.push_str(d.texts[cur] + "")
+            cur = d.nexts[cur]
+        }
+        out.push_str("]\n")
+        <<
+    }
+    if tag.len > 0 {
+        out.push_str(" !")
+        out.push_str(tag + "")
+        out.push_str("[]\n")
+        d.write_list(out, n, depth)
+        <<
+    }
+    if d.firsts[n] < 0 {
+        out.push_str(" []\n")
+        <<
+    }
+    out.push_byte(10)
+    d.write_list(out, n, depth)
+}

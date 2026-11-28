@@ -1,6 +1,6 @@
-.PHONY: test test-js test-python test-go test-rust test-java test-c test-c-asan bench clean
+.PHONY: test test-js test-python test-go test-rust test-java test-c test-xu test-c-asan bench clean
 
-test: test-js test-python test-go test-rust test-java test-c
+test: test-js test-python test-go test-rust test-java test-c test-xu
 
 test-js:
 	cd javascript && npm test
@@ -20,6 +20,9 @@ test-java:
 test-c:
 	$(MAKE) -C c test
 
+test-xu:
+	$(MAKE) -C xu test
+
 test-c-asan:
 	$(MAKE) -C c test-asan
 
@@ -29,5 +32,6 @@ bench:
 clean:
 	$(MAKE) -C c clean
 	$(MAKE) -C java clean
+	$(MAKE) -C xu clean
 	rm -rf rust/target
 	find python \( -name '__pycache__' -o -name '.pytest_cache' -o -name '*.egg-info' \) -exec rm -rf {} +

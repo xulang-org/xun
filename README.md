@@ -542,7 +542,7 @@ servers:
 
 ## 官方库与 API 支持
 
-XUN 提供了 6 种主流语言的标准实现，全面遵循**对称 API 设计**（`encode` / `decode`、`marshal` / `unmarshal`、`dump` / `load`），内置格式解包工具（Unpack Helpers），并通过了全量双向互转与文件读写测试。
+XUN 提供了 7 种语言的标准实现，全面遵循**对称 API 设计**（`encode` / `decode`、`marshal` / `unmarshal`、`dump` / `load`），内置格式解包工具（Unpack Helpers），并通过了全量双向互转、文件读写及共享一致性套件（`testdata/conformance/`）测试。
 
 | 语言 | 模块/包路径 | 解码 (Decode / Unmarshal) | 编码 (Encode / Marshal) | 特色能力 | 安装/使用方式 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -551,7 +551,8 @@ XUN 提供了 6 种主流语言的标准实现，全面遵循**对称 API 设计
 | **Go** | [`github.com/xulang-org/xun/go`](go/) | `xun.Decode(str)` / `xun.Unmarshal(b, &v)` | `xun.Encode(v)` / `xun.Marshal(v)` | 支持 `time.Time`、`net.IP`、Tagged 快捷转换方法（`AsTime`/`AsUUID`/`AsChar` 等） | `go get github.com/xulang-org/xun/go` |
 | **Rust** | [`xun`](rust/) | `xun::decode(&str)` / `xun::from_str(&str)` | `xun::encode(&val)` / `xun::to_string(&val)` | 强类型 `Value` 与 `Tagged` 解包方法（`to_datetime`/`to_ip`/`to_uuid`/`to_char`） | `xun = { git = "https://github.com/xulang-org/xun", subdirectory = "rust" }` |
 | **Java** | [`org.xulang.xun`](java/) | `Xun.decode(str)` / `Xun.load(path)` | `Xun.encode(map)` / `Xun.dump(map, path)` | 识别 `Instant`/`UUID`/`InetAddress` 等，`toZoneId`/`toChar` | 引入 `java/src` 源码路径 |
-| **C** | [`c/`](c/) | `xun_decode` / `xun_decode_file` | `xun_encode` / `xun_encode_file` | 内存池零碎碎片、内置容量/时长/版本/UUID/IP 解析器 | 编译 `xun.h` / `xun.c` |
+| **C** | [`c/`](c/) | `xun_decode` / `xun_decode_file` | `xun_encode` / `xun_encode_file` | 32KB 块式 bump arena、零正则依赖、容量/时长/版本/UUID/IP 解析器 | 编译 `xun.h` / `xun.c` |
+| **Xu** | [`github.com/xulang-org/xun/xu`](xu/) | `xun.decode(&str)` / `xun.parse(&str)` | `xun.encode(&doc)` / `doc.to_xun()` | 零 GC 扁平池化 AST、RFC-0001/0002、全量 20 Core Tag 校验与 $O(N)$ 编码 | 在 `xu.xun` 中引入 `github.com/xulang-org/xun/xu` |
 
 每一类语言都**完整支持全部 20 种核心 Tag**：解码时严格校验字形、编码时完整往返（`!o`/`!x`/`!unix` 默认保留为 `Tagged` 以无损往返，并可通过 `unpack()` 或 `toNumber()` / `AsInt()` 等提取原生数值）、并且对宿主机语言可原生表示的每一类格式提供解包辅助方法（`n`/`i`/`f`/`b` 直接解为原生数字/布尔，`xb`/`b64` 解为原生字节缓冲，`o`/`x`/`unix`/`d`/`t`/`dt`/`tz`/`du`/`sz`/`ver`/`uuid`/`ip`/`c` 对应上表所列的各语言辅助方法）。
 
@@ -689,6 +690,27 @@ int main(void) {
     
     xun_free(doc);
     return 0;
+}
+```
+
+#### Xu
+```xu
+@main
+
+#os
+xun #github.com/xulang-org/xun/xu
+
+fn main() int {
+    src := os.read("config.xun") >>> (err) { << 1 }
+    doc := xun.decode(&src)
+    if !doc.ok() {
+        println(doc.error())
+        << 1
+    }
+    srv := doc.get(doc.root(), "server")
+    println(doc.as_int(doc.get(srv, "port")))
+    println(xun.encode(&doc))
+    << 0
 }
 ```
 

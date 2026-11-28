@@ -338,6 +338,79 @@ print(f"DECODE_MS={{dec_ms:.3f}} ENCODE_MS={{enc_ms:.3f}} ITERS={{iters}}")
     return parse_result(res.stdout, payload.stat().st_size)
 
 
+def bench_xu(tmp: Path, payload: Path, iters: int = 80) -> tuple[float, float]:
+    xu_bin = shutil.which("xu")
+    if not xu_bin:
+        candidate = ROOT.parent / "xu" / "bin" / "xu"
+        if candidate.exists():
+            xu_bin = str(candidate)
+    if not xu_bin:
+        raise RuntimeError("xu compiler not found")
+    xdir = tmp / "xu_bench"
+    xdir.mkdir()
+    (xdir / "xu.xun").write_text(
+        f'module: xun_bench\nversion: !ver 0.1.0\nrequire:\n  "github.com/xulang-org/xun/xu": file:{ROOT / "xu"}\n',
+        encoding="utf-8",
+    )
+    (xdir / "main.xu").write_text(
+        f"""@main
+
+#os
+#time
+xun #github.com/xulang-org/xun/xu
+
+fn fmt_us_as_ms(us int) string {{
+    whole := us / 1000
+    frac := us % 1000
+    $f := str(frac)
+    if frac < 10 {{
+        f = "00" + f
+    }} else {{
+        if frac < 100 {{
+            f = "0" + f
+        }}
+    }}
+    << str(whole) + "." + f
+}}
+
+fn main() int {{
+    args := os.args()
+    path := args[1] + ""
+    src := os.read(path) >>> (err) {{
+        << 1
+    }}
+    for w in 0:5 {{
+        d := xun.decode(&src)
+        _ := xun.encode(&d)
+    }}
+    iters := {iters}
+    t0 := time.now()
+    for i in 0:iters {{
+        d := xun.decode(&src)
+        if !d.ok() {{ << 1 }}
+    }}
+    dec_ns := time.now() - t0
+    d_enc := xun.decode(&src)
+    t1 := time.now()
+    for i in 0:iters {{
+        enc := xun.encode(&d_enc)
+        if enc.len == 0 {{ << 1 }}
+    }}
+    enc_ns := time.now() - t1
+    dec_ms := fmt_us_as_ms(dec_ns / 1000)
+    enc_ms := fmt_us_as_ms(enc_ns / 1000)
+    println("DECODE_MS=" + dec_ms + " ENCODE_MS=" + enc_ms + " ITERS=" + str(iters))
+    << 0
+}}
+""",
+        encoding="utf-8",
+    )
+    bin_path = tmp / "bench_xu"
+    subprocess.run([xu_bin, "build", str(xdir), "-o", str(bin_path)], check=True, capture_output=True)
+    res = subprocess.run([str(bin_path), str(payload)], check=True, capture_output=True, text=True)
+    return parse_result(res.stdout, payload.stat().st_size)
+
+
 def main() -> None:
     tmp = Path(tempfile.mkdtemp(prefix="xun_bench_"))
     try:
@@ -351,6 +424,7 @@ def main() -> None:
         runners = [
             ("C (-O2)", bench_c),
             ("Rust (rel)", bench_rust),
+            ("Xu (AOT)", bench_xu),
             ("Go", bench_go),
             ("Java", bench_java),
             ("JavaScript", bench_js),

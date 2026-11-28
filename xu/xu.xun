@@ -1,0 +1,3 @@
+module: "github.com/xulang-org/xun/xu"
+version: !ver 0.2.0
+xu: !ver 0.14.4

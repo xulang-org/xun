@@ -1,0 +1,240 @@
+@main
+
+#os
+xun #github.com/xulang-org/xun/xu
+
+fn check(cond bool, msg string) {
+    if !cond {
+        println("FAIL: " + msg)
+        assert(false)
+    }
+}
+
+fn docs_equal(a &xun.Doc, na int, b &xun.Doc, nb int) bool {
+    $stack_a := []int{}
+    $stack_b := []int{}
+    stack_a.push(na)
+    stack_b.push(nb)
+    $head := 0
+    while head < stack_a.len {
+        pa := stack_a[head]
+        pb := stack_b[head]
+        head += 1
+        if a.kind(pa) != b.kind(pb) || a.tag(pa) != b.tag(pb) {
+            << false
+        }
+        if a.is_scalar(pa) {
+            if a.text(pa) != b.text(pb) {
+                << false
+            }
+            ->
+        }
+        cnt := a.count(pa)
+        if cnt != b.count(pb) {
+            << false
+        }
+        for i in 0:cnt {
+            cha := a.at(pa, i)
+            chb := b.at(pb, i)
+            if a.key(cha) != b.key(chb) {
+                << false
+            }
+            stack_a.push(cha)
+            stack_b.push(chb)
+        }
+    }
+    << true
+}
+
+fn read_text(path string) string {
+    res := os.read(path + "") >>> (err) {
+        println("FAIL: cannot read file " + path)
+        assert(false)
+        << ""
+    }
+    << res
+}
+
+fn test_basic_and_nested() int {
+    src := "module: app\nxu: !ver 0.1.0\nrequire:\n  path: !ver 1.2.0\nfeatures:\n  - auth\n  - cache\n"
+    d := xun.parse(&src)
+    check(d.ok(), "basic parse failed: " + d.error())
+    r := d.root()
+    check(d.is_dict(r), "root is dict")
+    check(d.text(d.get(r, "module")) == "app", "module == app")
+    xuv := d.get(r, "xu")
+    check(d.text(xuv) == "0.1.0" && d.tag(xuv) == "ver", "xu tag/text")
+    rr := d.get(r, "require")
+    check(d.is_dict(rr), "require is dict")
+    check(d.text(d.get(rr, "path")) == "1.2.0", "require.path")
+    f := d.get(r, "features")
+    check(d.is_list(f) && d.count(f) == 2, "features count")
+    check(d.text(d.at(f, 0)) == "auth" && d.text(d.at(f, 1)) == "cache", "features items")
+    << 1
+}
+
+fn test_core_tags() int {
+    src := "i_v: !i 42\nn_v: !n 1_000\nf_v: !f 3.14\nx_v: !x DEAD_BEEF\no_v: !o 755\nb_v: !b true\nd_v: !d 2026-03-31\nt_v: !t 16:54:00.123\ndt_v: !dt 2026-08-14T16:54:00+08:00\ntz_v: !tz Asia/Shanghai\ndu_v: !du 15s500ms\nsz_v: !sz 10MiB\nsz_pb: !sz 2PB\nsz_pib: !sz 1PiB\nunix_v: !unix 1700000000\nver_v: !ver 3.10\nuuid_v: !uuid 550e8400-e29b-41d4-a716-446655440000\nip_v: !ip 127.0.0.1\nip6_v: !ip ::1\nxb_v: !xb FF00AA\nb64_v: !b64 SGVsbG8=\nc_v: !c A\nc_cp: !c U+4E2D\nports: !i[80, 443]\n"
+    d := xun.parse(&src)
+    check(d.ok(), "core tags failed: " + d.error())
+    r := d.root()
+    check(d.as_int(d.get(r, "i_v")) == 42, "i_v")
+    check(d.as_int(d.get(r, "n_v")) == 1000, "n_v")
+    check(d.as_bool(d.get(r, "b_v")), "b_v")
+    check(d.tag(d.get(r, "d_v")) == "d", "d_v tag")
+    check(d.tag(d.get(r, "sz_pb")) == "sz", "sz_pb")
+    check(d.tag(d.get(r, "sz_pib")) == "sz", "sz_pib")
+    check(d.tag(d.get(r, "ip6_v")) == "ip", "ip6_v")
+    ports := d.get(r, "ports")
+    check(d.count(ports) == 2 && d.as_int(d.at(ports, 0)) == 80 && d.as_int(d.at(ports, 1)) == 443, "compact ports")
+    << 1
+}
+
+fn test_quotes_and_comments() int {
+    src := "escaped: \"say \\\"hello\\\" \\\\ world\"\nspaced: \"  trimmed space preserved  \"\ninl: foo#bar\nport: 8080 # comment\n"
+    d := xun.parse(&src)
+    check(d.ok(), "quotes failed: " + d.error())
+    r := d.root()
+    check(d.text(d.get(r, "escaped")) == "say \"hello\" \\ world", "escaped")
+    check(d.text(d.get(r, "spaced")) == "  trimmed space preserved  ", "spaced")
+    check(d.text(d.get(r, "inl")) == "foo#bar", "inl foo#bar")
+    check(d.text(d.get(r, "port")) == "8080", "port trailing comment stripped")
+    << 1
+}
+
+fn test_rfc0001_and_rfc0002() int {
+    src := "server:\n  host: localhost\n  port: !i 8080\nend server\npoint: {x: !i 10, y: !i 20}\nitems: [apple, orange]\nservices:\n  - host: 10.0.0.1\n    port: !i 80\n  - {host: 10.0.0.2, port: !i 81}\n"
+    d := xun.parse(&src)
+    check(d.ok(), "rfc0001+rfc0002 failed: " + d.error())
+    r := d.root()
+    srv := d.get(r, "server")
+    check(d.text(d.get(srv, "host")) == "localhost" && d.as_int(d.get(srv, "port")) == 8080, "server")
+    pt := d.get(r, "point")
+    check(d.is_dict(pt) && d.as_int(d.get(pt, "x")) == 10 && d.as_int(d.get(pt, "y")) == 20, "point")
+    its := d.get(r, "items")
+    check(d.is_list(its) && d.count(its) == 2 && d.text(d.at(its, 0)) == "apple", "items")
+    svcs := d.get(r, "services")
+    check(d.count(svcs) == 2, "services count")
+    check(d.text(d.get(d.at(svcs, 0), "host")) == "10.0.0.1", "services[0].host")
+    check(d.as_int(d.get(d.at(svcs, 1), "port")) == 81, "services[1].port")
+    << 1
+}
+
+fn test_multiline_and_builder_roundtrip() int {
+    ml := "banner: |\n  line one\n  line two\n|\nstrip: |-\n  x\n\n|\nclip: |+\n  y\n|\nsql: |SQL\n  SELECT 1\nSQL\n"
+    dm := xun.parse(&ml)
+    check(dm.ok(), "multiline failed: " + dm.error())
+    check(dm.text(dm.get(dm.root(), "banner")) == "line one\nline two", "exact")
+    check(dm.text(dm.get(dm.root(), "strip")) == "x", "strip")
+    check(dm.text(dm.get(dm.root(), "clip")) == "y\n", "clip")
+    check(dm.text(dm.get(dm.root(), "sql")) == "SELECT 1", "custom closer")
+
+    $b := xun.new_doc()
+    root := b.add_dict(-1, "")
+    b.add_str(root, "name", "xu-lang")
+    b.add_int(root, "stars", 999)
+    b.add_bool(root, "stable", true)
+    sub_pkg := b.add_dict(root, "pkg")
+    b.add_str(sub_pkg, "ver", "1.0.0")
+    tags_list := b.add_list(root, "tags")
+    b.push_str(tags_list, "compiler")
+    b.push_str(tags_list, "fast")
+
+    encoded := xun.encode(&b)
+    d_rt := xun.decode(&encoded)
+    check(d_rt.ok(), "builder roundtrip parse failed: " + d_rt.error())
+    check(docs_equal(&b, b.root(), &d_rt, d_rt.root()), "builder roundtrip equality")
+    << 1
+}
+
+fn test_errors_and_empty() int {
+    empty_src := ""
+    de := xun.parse(&empty_src)
+    check(de.ok() && de.is_dict(de.root()) && de.count(de.root()) == 0, "empty doc")
+
+    bad1 := "module: app\n extra: x\n"
+    check(!xun.parse(&bad1).ok(), "odd indent")
+
+    bad2 := "module: app\n\tfoo: 1\n"
+    check(!xun.parse(&bad2).ok(), "tab indent")
+
+    bad3 := "server:\n  port: 80\nend client\n"
+    check(!xun.parse(&bad3).ok(), "end-key mismatch")
+    << 1
+}
+
+fn test_conformance(root string) int {
+    $count := 0
+    valid_names := [
+        "01_core_tags.xun",
+        "02_quotes_comments.xun",
+        "03_multiline_chomp.xun",
+        "04_rfc0001_rfc0002.xun",
+    ]
+    for name in valid_names {
+        src := read_text(root + "/testdata/conformance/valid/" + name)
+        d1 := xun.decode(&src)
+        check(d1.ok(), "valid conformance failed for " + name + ": " + d1.error())
+        enc := xun.encode(&d1)
+        d2 := xun.decode(&enc)
+        check(d2.ok(), "re-decode conformance failed for " + name + ": " + d2.error() + "\nencoded:\n" + enc)
+        check(docs_equal(&d1, d1.root(), &d2, d2.root()), "roundtrip mismatch for " + name + "\nencoded:\n" + enc)
+        count += 1
+    }
+
+    invalid_names := [
+        "01_tab_indent.xun",
+        "02_odd_indent.xun",
+        "03_indent_jump.xun",
+        "04_mixed_dict_list.xun",
+        "05_duplicate_key.xun",
+        "06_no_space_colon.xun",
+        "07_root_list.xun",
+        "08_unclosed_multiline.xun",
+        "09_string_compact_array.xun",
+        "10_end_key_mismatch.xun",
+        "11_key_trailing_colon.xun",
+        "12_leading_zero_int.xun",
+        "13_invalid_octal.xun",
+        "14_invalid_float.xun",
+        "15_invalid_duration.xun",
+        "16_invalid_bool.xun",
+    ]
+    for name in invalid_names {
+        src := read_text(root + "/testdata/conformance/invalid/" + name)
+        d := xun.decode(&src)
+        check(!d.ok(), "invalid conformance unexpectedly passed: " + name)
+        count += 1
+    }
+    << count
+}
+
+fn test_example(root string) int {
+    src := read_text(root + "/testdata/example.xun")
+    d := xun.decode(&src)
+    check(d.ok(), "example.xun failed: " + d.error())
+    check(d.text(d.get(d.root(), "endpoint")) == "https://api.example.com/v2/orders", "endpoint")
+    enc := xun.encode(&d)
+    d2 := xun.decode(&enc)
+    check(d2.ok() && docs_equal(&d, d.root(), &d2, d2.root()), "example.xun roundtrip")
+    << 1
+}
+
+fn main() int {
+    args := os.args()
+    $root := ".."
+    if args.len > 1 {
+        root = args[1] + ""
+    }
+    $total := 0
+    total += test_basic_and_nested()
+    total += test_core_tags()
+    total += test_quotes_and_comments()
+    total += test_rfc0001_and_rfc0002()
+    total += test_multiline_and_builder_roundtrip()
+    total += test_errors_and_empty()
+    total += test_example(root + "")
+    total += test_conformance(root + "")
+    println("ok (" + str(total) + " checks)")
+    << 0
+}

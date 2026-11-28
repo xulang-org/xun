@@ -522,7 +522,7 @@ Follow these rules to ensure 100% compliant XUN generation:
 
 ## Official Libraries & API
 
-Standard implementations are provided for 6 major languages, fully adhering to **symmetric API design** (`encode` / `decode`, `marshal` / `unmarshal`, `dump` / `load`), with built-in format unpackers & helpers, verified across bidirectional round-trip and file tests.
+Standard implementations are provided for 7 languages, fully adhering to **symmetric API design** (`encode` / `decode`, `marshal` / `unmarshal`, `dump` / `load`), with built-in format unpackers & helpers, verified across bidirectional round-trip, file, and shared conformance suite tests (`testdata/conformance/`).
 
 | Language | Package / Path | Decode / Unmarshal | Encode / Marshal | Highlights | Installation / Usage |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -531,7 +531,8 @@ Standard implementations are provided for 6 major languages, fully adhering to *
 | **Go** | [`github.com/xulang-org/xun/go`](go/) | `xun.Decode(str)` / `xun.Unmarshal(b, &v)` | `xun.Encode(v)` / `xun.Marshal(v)` | Supports `time.Time`, `net.IP`, Tagged helpers (`AsTime`/`AsUUID`/`AsChar`/…) | `go get github.com/xulang-org/xun/go` |
 | **Rust** | [`xun`](rust/) | `xun::decode(&str)` / `xun::from_str(&str)` | `xun::encode(&val)` / `xun::to_string(&val)` | Strongly-typed `Value` & `Tagged` extractors (`to_datetime`/`to_ip`/`to_uuid`/`to_char`) | `xun = { git = "https://github.com/xulang-org/xun", subdirectory = "rust" }` |
 | **Java** | [`org.xulang.xun`](java/) | `Xun.decode(str)` / `Xun.load(path)` | `Xun.encode(map)` / `Xun.dump(map, path)` | Auto `Instant`/`UUID`/`InetAddress` mapping, `toZoneId`/`toChar` | Add `java/src` to source path |
-| **C** | [`c/`](c/) | `xun_decode` / `xun_decode_file` | `xun_encode` / `xun_encode_file` | Arena memory pooling, size/duration/version/uuid/ip parsers | Compile `xun.h` / `xun.c` |
+| **C** | [`c/`](c/) | `xun_decode` / `xun_decode_file` | `xun_encode` / `xun_encode_file` | 32KB chunk bump arena, zero regex deps, size/duration/version/uuid/ip parsers | Compile `xun.h` / `xun.c` |
+| **Xu** | [`github.com/xulang-org/xun/xu`](xu/) | `xun.decode(&str)` / `xun.parse(&str)` | `xun.encode(&doc)` / `doc.to_xun()` | Zero-GC flat-pool AST, RFC-0001/0002, full 20 core tags & $O(N)$ encoder | Require `github.com/xulang-org/xun/xu` in `xu.xun` |
 
 Every language supports **all 20 core tags** end-to-end: strict glyph validation on decode, faithful lossless round-trip on encode (`!o`/`!x`/`!unix` decode to `Tagged` so tags survive re-encoding and convert to native numbers via `unpack()` or `toNumber()` / `AsInt()`), and native unpack helpers for every format the host language can represent (`n`/`i`/`f`/`b` decode to native numbers/booleans, `xb`/`b64` to native byte buffers, and `o`/`x`/`unix`/`d`/`t`/`dt`/`tz`/`du`/`sz`/`ver`/`uuid`/`ip`/`c` to the per-language helper methods listed above).
 
@@ -669,6 +670,27 @@ int main(void) {
     
     xun_free(doc);
     return 0;
+}
+```
+
+#### Xu
+```xu
+@main
+
+#os
+xun #github.com/xulang-org/xun/xu
+
+fn main() int {
+    src := os.read("config.xun") >>> (err) { << 1 }
+    doc := xun.decode(&src)
+    if !doc.ok() {
+        println(doc.error())
+        << 1
+    }
+    srv := doc.get(doc.root(), "server")
+    println(doc.as_int(doc.get(srv, "port")))
+    println(xun.encode(&doc))
+    << 0
 }
 ```
 

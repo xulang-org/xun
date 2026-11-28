@@ -16,8 +16,8 @@ v0.1.x ─── 当前稳定版
 
 | RFC | 标题 | 状态 | 目标版本 | 实现状态 |
 | :--- | :--- | :--- | :--- | :--- |
-| [RFC-0001](./RFC-0001-optional-end-block-delimiter.md) | 可选 `end` 块闭合标记 | Draft | v0.2.0 | **JS ✅ Python ✅ Go ✅ Rust ✅ Java ✅ C ✅** |
-| [RFC-0002](./RFC-0002-inline-object-array-literals.md) | 内联对象 / 数组字面量 | Draft | v0.2.0 | **JS ✅ Python ✅ Go ✅ Rust ✅ Java ✅ C ✅** |
+| [RFC-0001](./RFC-0001-optional-end-block-delimiter.md) | 可选 `end` 块闭合标记 | Draft | v0.2.0 | **JS ✅ Python ✅ Go ✅ Rust ✅ Java ✅ C ✅ Xu ✅** |
+| [RFC-0002](./RFC-0002-inline-object-array-literals.md) | 内联对象 / 数组字面量 | Draft | v0.2.0 | **JS ✅ Python ✅ Go ✅ Rust ✅ Java ✅ C ✅ Xu ✅** |
 
 ## 实现进度
 
@@ -29,6 +29,7 @@ v0.1.x ─── 当前稳定版
 | Rust | ✅ MVP | ✅ MVP | 58 tests, 0 fail |
 | Java | ✅ MVP | ✅ MVP | 59 tests, 0 fail |
 | C | ✅ MVP | ✅ MVP | 44 tests, 0 fail (ASan+UBSan pass) |
+| Xu | ✅ MVP | ✅ MVP | 27 checks, 0 fail |
 
 ## 设计哲学摘要
 
@@ -37,7 +38,7 @@ XUN 的所有 RFC 都应回答以下问题：
 1. **最小惊讶**：是否符合现有 XUN 用户的直觉？
 2. **Token 友好**：是否进一步降低体积 / LLM 生成开销？
 3. **向后兼容**：现有 100% 合法的 v0.1.x 文件是否能被新解析器接受？
-4. **跨语言一致**：6 个官方库是否能同步、无歧义地实现？
+4. **跨语言一致**：7 个官方库是否能同步、无歧义地实现？
 5. **100% 严格消歧**：是否会带来新的隐藏歧义？
 
 ## 提交流程

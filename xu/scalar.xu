@@ -1,0 +1,322 @@
+@"github.com/xulang-org/xun/xu"
+
+struct ArrNode {
+    kind int
+    tag  string
+    text string
+    node int
+}
+
+fn (d $&Doc) try_compact(no int, depth int, inline string, allow_str_compact bool) ArrNode {
+    miss := ArrNode{kind: -1, tag: "", text: "", node: -1}
+    src := inline + ""
+    if !has_prefix(&src, "!") {
+        << miss
+    }
+    rest := src[1:src.len]
+    ts := split_tag(rest)
+    if ts.tag.len == 0 || ts.has_space {
+        << miss
+    }
+    val := ts.val + ""
+    if val.len < 2 || (val[0] & 255) != 91 || (val[val.len - 1] & 255) != 93 { // '[' and ']'
+        << miss
+    }
+    if !d.nesting_ok(no, depth) {
+        << miss
+    }
+    inner := val[1:val.len - 1]
+    trimmed_inner := trim_spaces(inner + "")
+    tag := ts.tag + ""
+    if trimmed_inner.len == 0 {
+        $n_tag := tag + ""
+        if tag == "s" {
+            n_tag = ""
+        }
+        n := d.new_node(KIND_LIST, n_tag + "", "", "")
+        << ArrNode{kind: KIND_LIST, tag: n_tag, text: "", node: n}
+    }
+    if tag == "s" && !allow_str_compact {
+        d.fail(no, "string arrays cannot use compact form")
+        << miss
+    }
+    pieces := split_top_level_commas(inner + "")
+    $has_objects := false
+    for p in pieces {
+        pt := trim_spaces(p)
+        if pt.len > 0 && (pt[0] & 255) == 123 { // '{'
+            has_objects = true
+            <-
+        }
+    }
+    if has_objects {
+        n_obj := d.new_node(KIND_LIST, "", "", "")
+        for p in pieces {
+            pt := trim_spaces(p)
+            if pt.len == 0 {
+                d.fail(no, "empty compact-array element")
+                << miss
+            }
+            if (pt[0] & 255) == 123 {
+                d.parse_inline_dict(n_obj, no, depth + 1, pt)
+                if d.err.len > 0 {
+                    << miss
+                }
+            } else {
+                d.validate_tag(no, tag + "", pt + "")
+                if d.err.len > 0 {
+                    << miss
+                }
+                $et := tag + ""
+                if tag == "s" {
+                    et = ""
+                }
+                elem := d.new_node(KIND_SCALAR, et, pt, "")
+                d.attach(n_obj, elem)
+            }
+        }
+        << ArrNode{kind: KIND_LIST, tag: "", text: "", node: n_obj}
+    }
+    for i in 0:inner.len {
+        if (inner[i] & 255) == 91 {
+            d.fail(no, "nested compact arrays are not allowed")
+            << miss
+        }
+    }
+    $list_tag := tag + ""
+    if tag == "s" {
+        list_tag = ""
+    }
+    n := d.new_node(KIND_LIST, list_tag + "", "", "")
+    for p in pieces {
+        piece := trim_spaces(p)
+        if piece.len == 0 {
+            d.fail(no, "empty compact-array element")
+            << miss
+        }
+        d.validate_tag(no, tag + "", piece + "")
+        if d.err.len > 0 {
+            << miss
+        }
+        $et := tag + ""
+        if tag == "s" {
+            et = ""
+        }
+        elem := d.new_node(KIND_SCALAR, et, piece, "")
+        d.attach(n, elem)
+    }
+    << ArrNode{kind: KIND_LIST, tag: list_tag + "", text: "", node: n}
+}
+
+fn trim_spaces(s string) string {
+    $i := 0
+    $j := s.len
+    while i < j && ((s[i] & 255) == 32 || (s[i] & 255) == 9) {
+        i += 1
+    }
+    while j > i && ((s[j - 1] & 255) == 32 || (s[j - 1] & 255) == 9) {
+        j -= 1
+    }
+    << s[i:j]
+}
+
+struct MlOpen {
+    tag    string
+    chomp  int // 0: default (exact), 1: strip (-), 2: clip (+)
+    closer string
+}
+
+fn match_ml_closer(v &string) MlOpen {
+    if *v == "|" {
+        << MlOpen{tag: "", chomp: 0, closer: "|"}
+    }
+    if *v == "|-" {
+        << MlOpen{tag: "", chomp: 1, closer: "|"}
+    }
+    if *v == "|+" {
+        << MlOpen{tag: "", chomp: 2, closer: "|"}
+    }
+    if v.len >= 2 && (v[0] & 255) == 124 { // '|'
+        rest := (*v)[1:v.len]
+        $chomp := 0
+        $end := rest.len
+        last := rest[rest.len - 1] & 255
+        if last == 45 { // '-'
+            chomp = 1
+            end -= 1
+        } else {
+            if last == 43 { // '+'
+                chomp = 2
+                end -= 1
+            }
+        }
+        if end > 0 {
+            ident := rest[0:end]
+            if valid_tag_name(&ident) {
+                << MlOpen{tag: "", chomp: chomp, closer: ident}
+            }
+        }
+    }
+    << MlOpen{tag: "", chomp: 0, closer: ""}
+}
+
+fn multiline_opener(inline string) MlOpen {
+    src := inline + ""
+    direct := match_ml_closer(&src)
+    if direct.closer.len > 0 {
+        << direct
+    }
+    if has_prefix(&src, "!") {
+        rest := src[1:src.len]
+        ts := split_tag(rest)
+        if ts.tag.len > 0 && ts.has_space {
+            v := ts.val + ""
+            inner := match_ml_closer(&v)
+            if inner.closer.len > 0 {
+                << MlOpen{tag: ts.tag, chomp: inner.chomp, closer: inner.closer}
+            }
+        }
+    }
+    << MlOpen{tag: "", chomp: 0, closer: ""}
+}
+
+fn (d $&Doc) try_multiline(no int, parent_indent int, inline string) ArrNode {
+    miss := ArrNode{kind: -1, tag: "", text: "", node: -1}
+    op := multiline_opener(inline)
+    if op.closer.len == 0 {
+        << miss
+    }
+    body_indent := parent_indent + 2
+    $lines := []string{}
+    $closed := false
+    while d.i < d.lines.len {
+        raw := d.lines[d.i] + ""
+        rt := rtrim(&raw)
+        if rt.len == 0 {
+            lines.push("")
+            d.i += 1
+            ->
+        }
+        n := d.nos[d.i]
+        $sp := 0
+        while sp < rt.len && (rt[sp] & 255) == 32 {
+            sp += 1
+        }
+        if sp < rt.len && (rt[sp] & 255) == 9 {
+            d.fail(n, "tab indent is not allowed")
+            << miss
+        }
+        if sp % 2 != 0 && sp < body_indent {
+            d.fail(n, "indent must be a multiple of 2 spaces")
+            << miss
+        }
+        raw_after := rt[sp:rt.len]
+        closer_check := strip_trailing_comment(&raw_after)
+        if sp == parent_indent && closer_check == op.closer {
+            d.i += 1
+            closed = true
+            <-
+        }
+        if sp < body_indent {
+            d.fail(n, "multiline body must indent +2, or close at opener indent")
+            << miss
+        }
+        for ci in 0:raw.len {
+            if (raw[ci] & 255) == 9 {
+                d.fail(n, "tab is not allowed in multiline body")
+                << miss
+            }
+        }
+        lines.push(raw[body_indent:raw.len])
+        d.i += 1
+    }
+    if !closed {
+        d.fail(no, "unclosed multiline block")
+        << miss
+    }
+    $end := lines.len
+    if op.chomp == 1 {
+        while end > 0 && lines[end - 1].len == 0 {
+            end -= 1
+        }
+    }
+    $body := ""
+    rb := $&body
+    for i in 0:end {
+        if i > 0 {
+            rb.push_byte(10)
+        }
+        rb.push_str(lines[i] + "")
+    }
+    if op.chomp == 2 && body.len > 0 && (body[body.len - 1] & 255) != 10 {
+        rb.push_byte(10)
+    }
+    $out_tag := op.tag + ""
+    if out_tag == "s" {
+        out_tag = ""
+    }
+    if out_tag.len > 0 {
+        d.validate_tag(no, out_tag + "", body + "")
+        if d.err.len > 0 {
+            << miss
+        }
+    }
+    << ArrNode{kind: KIND_SCALAR, tag: out_tag, text: body, node: -1}
+}
+
+fn (d $&Doc) parse_quoted_value(no int, s &string) string {
+    qp := d.parse_quoted_prefix(no, s)
+    if d.err.len > 0 {
+        << ""
+    }
+    if qp.end != s.len {
+        d.fail(no, "unexpected trailing content after quoted string")
+        << ""
+    }
+    << qp.key
+}
+
+fn (d $&Doc) parse_scalar(no int, inline string) int {
+    src := inline + ""
+    if has_prefix(&src, "!") {
+        rest := src[1:src.len]
+        ts := split_tag(rest)
+        if ts.tag.len == 0 {
+            d.fail(no, "invalid type tag")
+            << -1
+        }
+        if !ts.has_space {
+            if ts.val.len == 0 {
+                d.fail(no, "missing value for !" + ts.tag)
+            } else {
+                d.fail(no, "expected space after type tag")
+            }
+            << -1
+        }
+        tag := ts.tag + ""
+        val := ts.val + ""
+        $text := val + ""
+        if tag == "s" {
+            if val.len > 0 && (val[0] & 255) == 34 {
+                text = d.parse_quoted_value(no, &val)
+                if d.err.len > 0 {
+                    << -1
+                }
+            }
+            << d.new_node(KIND_SCALAR, "", text, "")
+        }
+        d.validate_tag(no, tag + "", text + "")
+        if d.err.len > 0 {
+            << -1
+        }
+        << d.new_node(KIND_SCALAR, tag, text, "")
+    }
+    if src.len > 0 && (src[0] & 255) == 34 {
+        text2 := d.parse_quoted_value(no, &src)
+        if d.err.len > 0 {
+            << -1
+        }
+        << d.new_node(KIND_SCALAR, "", text2, "")
+    }
+    << d.new_node(KIND_SCALAR, "", src, "")
+}

@@ -66,3 +66,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: make test-c && make test-c-asan
+
+  xu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Xu toolchain
+        run: |
+          mkdir -p /tmp/xu
+          curl -fsSL https://github.com/xulang-org/xu/releases/download/v0.14.4/xu-v0.14.4-linux-x64.tar.gz | tar -xz -C /tmp/xu
+          XU_BIN=$(find /tmp/xu -type f -name xu | head -n 1)
+          chmod +x "$XU_BIN"
+          echo "$(dirname "$XU_BIN")" >> "$GITHUB_PATH"
+      - run: make test-xu
