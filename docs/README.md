@@ -23,12 +23,12 @@ v0.1.x ─── 当前稳定版
 
 | 语言 | RFC-0001 | RFC-0002 | 测试用例 |
 | :--- | :--- | :--- | :--- |
-| JavaScript | ✅ MVP | ✅ MVP | 78 tests, 0 fail |
-| Python | ✅ MVP | ✅ MVP | 73 tests, 0 fail |
-| Go | ✅ MVP | ✅ MVP | 52 tests, 0 fail |
-| Rust | ✅ MVP | ✅ MVP | 57 tests, 0 fail |
-| Java | ✅ MVP | ✅ MVP | 58 tests, 0 fail |
-| C | ✅ MVP | ✅ MVP | 43 tests, 0 fail |
+| JavaScript | ✅ MVP | ✅ MVP | 80 tests, 0 fail |
+| Python | ✅ MVP | ✅ MVP | 75 tests, 0 fail |
+| Go | ✅ MVP | ✅ MVP | 53 tests, 0 fail |
+| Rust | ✅ MVP | ✅ MVP | 58 tests, 0 fail |
+| Java | ✅ MVP | ✅ MVP | 59 tests, 0 fail |
+| C | ✅ MVP | ✅ MVP | 44 tests, 0 fail (ASan+UBSan pass) |
 
 ## 设计哲学摘要
 

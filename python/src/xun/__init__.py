@@ -29,6 +29,45 @@ IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 MAX_BYTES = 1024 * 1024
 MAX_DEPTH = 64
 
+_INDENTS = tuple("  " * i for i in range(MAX_DEPTH + 2))
+_SIZE_UNITS = {
+    "B": 1,
+    "KB": 1000,
+    "MB": 1000**2,
+    "GB": 1000**3,
+    "TB": 1000**4,
+    "PB": 1000**5,
+    "KiB": 1024,
+    "MiB": 1024**2,
+    "GiB": 1024**3,
+    "TiB": 1024**4,
+    "PiB": 1024**5,
+}
+
+_RE_TZ_OFFSET = re.compile(r"[+-]\d{2}:\d{2}")
+_RE_TZ_NAME = re.compile(r"[A-Za-z_]+(/[A-Za-z0-9_+-]+)+")
+_RE_CODEPOINT = re.compile(r"U\+([0-9A-Fa-f]{4,6})")
+_RE_WHITESPACE = re.compile(r"\s+")
+_RE_OCTAL = re.compile(r"[0-7]+")
+_RE_HEX = re.compile(r"[0-9A-Fa-f]+")
+_RE_HEX_OPT = re.compile(r"[0-9A-Fa-f]*")
+_RE_SIGNED_INT = re.compile(r"-?\d+")
+_RE_SIGNED_PM_INT = re.compile(r"[+-]?\d+")
+_RE_LEADING_ZERO = re.compile(r"^-?0\d")
+_RE_FLOAT_DOT = re.compile(r"-?\d+\.\d+([eE][+-]?\d+)?")
+_RE_FLOAT_EXP = re.compile(r"-?\d+[eE][+-]?\d+")
+_RE_DEC_SIMPLE = re.compile(r"-?\d+\.\d+")
+_RE_SIZE = re.compile(r"(\d+(?:\.\d+)?)(B|KB|MB|GB|TB|PB|KiB|MiB|GiB|TiB|PiB)")
+_RE_DURATION = re.compile(r"(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?(?:(\d+(?:\.\d+)?)ms)?")
+_RE_VERSION = re.compile(r"\d+(?:\.\d+)*")
+_RE_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+_RE_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_RE_TIME = re.compile(r"\d{2}:\d{2}(:\d{2}(\.\d+)?)?")
+_RE_DATETIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})")
+_RE_END_KEY = re.compile(r"^end\s+(\S+)$")
+_RE_TAG = re.compile(r"^!([A-Za-z_][A-Za-z0-9_]*)(.*)$")
+_RE_MULTILINE = re.compile(r"^\|([A-Za-z_][A-Za-z0-9_]*)([-+]?)$")
+
 
 class XunError(ValueError):
     def __init__(self, message: str, line: int = 0, column: int = 0, source_line: str = "") -> None:
@@ -98,7 +137,7 @@ class Tagged:
             raise XunError(f"cannot convert !{self.tag} to timezone")
         if self.value in {"Z", "UTC"}:
             return datetime.timezone.utc
-        if re.fullmatch(r"[+-]\d{2}:\d{2}", self.value):
+        if _RE_TZ_OFFSET.fullmatch(self.value):
             sign = 1 if self.value[0] == "+" else -1
             hh, mm = (int(x) for x in self.value[1:].split(":"))
             return datetime.timezone(sign * datetime.timedelta(hours=hh, minutes=mm))
@@ -110,7 +149,7 @@ class Tagged:
     def to_char(self) -> str:
         if self.tag != "c":
             raise XunError(f"cannot convert !{self.tag} to char")
-        m = re.fullmatch(r"U\+([0-9A-Fa-f]{4,6})", self.value)
+        m = _RE_CODEPOINT.fullmatch(self.value)
         if m:
             cp = int(m.group(1), 16)
             if cp > 0x10FFFF:
@@ -124,24 +163,24 @@ class Tagged:
         if self.tag == "xb":
             return bytes.fromhex(self.value.replace("_", ""))
         if self.tag == "b64":
-            return base64.b64decode(re.sub(r"\s+", "", self.value))
+            return base64.b64decode(_RE_WHITESPACE.sub("", self.value))
         raise XunError(f"cannot convert !{self.tag} to raw bytes")
 
     def to_number(self) -> int | float:
         if self.tag == "o":
-            if not re.fullmatch(r"[0-7]+", self.value):
+            if not _RE_OCTAL.fullmatch(self.value):
                 raise XunError(f"invalid octal: {self.value}")
             return int(self.value, 8)
         if self.tag == "x":
             s = self.value.replace("_", "")
-            if not re.fullmatch(r"[0-9A-Fa-f]+", s):
+            if not _RE_HEX.fullmatch(s):
                 raise XunError(f"invalid hex: {self.value}")
             return int(s, 16)
         if self.tag == "unix":
             return _parse_unix(self.value, 0, "")
         if self.tag in {"n", "i", "f"}:
             s = self.value.replace("_", "")
-            if re.fullmatch(r"[+-]?\d+", s):
+            if _RE_SIGNED_PM_INT.fullmatch(s):
                 return int(s)
             try:
                 return float(s)
@@ -151,30 +190,17 @@ class Tagged:
 
 
 def parse_size(s: str) -> int:
-    units = {
-        "B": 1,
-        "KB": 1000,
-        "MB": 1000**2,
-        "GB": 1000**3,
-        "TB": 1000**4,
-        "PB": 1000**5,
-        "KiB": 1024,
-        "MiB": 1024**2,
-        "GiB": 1024**3,
-        "TiB": 1024**4,
-        "PiB": 1024**5,
-    }
-    m = re.fullmatch(r"(\d+(?:\.\d+)?)(B|KB|MB|GB|TB|PB|KiB|MiB|GiB|TiB|PiB)", s)
+    m = _RE_SIZE.fullmatch(s)
     if not m:
         raise XunError(f"invalid size format: {s!r}")
     num_str, unit = m.group(1), m.group(2)
-    return int(float(num_str) * units[unit])
+    return int(float(num_str) * _SIZE_UNITS[unit])
 
 
 def parse_duration(s: str) -> float:
     if not s:
         raise XunError("empty duration string")
-    m = re.fullmatch(r"(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?(?:(\d+(?:\.\d+)?)ms)?", s)
+    m = _RE_DURATION.fullmatch(s)
     if not m or not any(m.groups()):
         raise XunError(f"invalid duration format: {s!r}")
     days = int(m.group(1) or 0)
@@ -186,7 +212,7 @@ def parse_duration(s: str) -> float:
 
 
 def parse_version(s: str) -> tuple[int, ...]:
-    if not re.fullmatch(r"\d+(?:\.\d+)*", s):
+    if not _RE_VERSION.fullmatch(s):
         raise XunError(f"invalid version format: {s!r}")
     return tuple(int(x) for x in s.split("."))
 
@@ -229,7 +255,8 @@ def unpack(v: Any) -> Any:
 def parse(source: str) -> Any:
     if not isinstance(source, str):
         raise XunError("source must be a string")
-    if len(source.encode("utf-8")) > MAX_BYTES:
+    byte_len = len(source) if source.isascii() else len(source.encode("utf-8"))
+    if byte_len > MAX_BYTES:
         raise XunError("document exceeds 1MB limit")
     if "\x00" in source:
         raise XunError("NUL (U+0000) byte is not allowed")
@@ -346,7 +373,7 @@ class Parser:
         if code == "end":
             self.i += 1
             return True
-        m = re.match(r"^end\s+(\S+)$", code)
+        m = _RE_END_KEY.match(code)
         if m:
             end_key = m.group(1)
             if expected_key is not None and expected_key != end_key:
@@ -527,7 +554,7 @@ class Parser:
         depth: int,
         value_key: str | None = None,
     ) -> Any:
-        m = re.match(r"^!([A-Za-z_][A-Za-z0-9_]*)(.*)$", raw)
+        m = _RE_TAG.match(raw)
         if not m:
             raise XunError("invalid type tag format", line=line_no, source_line=source_line)
         tag, rest = m.group(1), m.group(2)
@@ -600,11 +627,11 @@ class Parser:
         while self.peek():
             l = self.peek()
             assert l is not None
-            stripped = l.raw.rstrip(" \t")
-            content = stripped.lstrip(" ")
-            ind = len(l.raw) - len(l.raw.lstrip(" "))
-            closer_text = _strip_trailing_comment(content)
-            if not l.blank and ind == parent_indent and closer_text == closer:
+            if l.blank:
+                parts.append("")
+                self.i += 1
+                continue
+            if l.indent == parent_indent and l.code == closer:
                 self.i += 1
                 s = "\n".join(parts)
                 if chomp == "strip":
@@ -612,11 +639,7 @@ class Parser:
                 elif chomp == "clip" and s and not s.endswith("\n"):
                     s += "\n"
                 return s
-            if l.blank:
-                parts.append("")
-                self.i += 1
-                continue
-            if ind < base and not l.blank:
+            if l.indent < base:
                 raise XunError("multiline body line must be indented +2 or closed at opener indent", line=l.n, source_line=l.raw)
             if "\t" in l.raw:
                 raise XunError("tab character is not allowed in multiline body", line=l.n, source_line=l.raw)
@@ -679,7 +702,7 @@ def _match_multiline(raw: str) -> tuple[str, str] | None:
         return "|", "strip"
     if raw == "|+":
         return "|", "clip"
-    m = re.match(r"^\|([A-Za-z_][A-Za-z0-9_]*)([-+]?)$", raw)
+    m = _RE_MULTILINE.match(raw)
     if m:
         chomp = "strip" if m.group(2) == "-" else "clip" if m.group(2) == "+" else "exact"
         return m.group(1), chomp
@@ -813,7 +836,7 @@ def _parse_inline_dict(text: str, line_no: int, source_line: str) -> dict[str, A
         elif rest.startswith('"'):
             value = _parse_quoted_string(rest, line_no, source_line)
         elif rest.startswith("!"):
-            tm = re.match(r"^!([A-Za-z_][A-Za-z0-9_]*)(.*)$", rest)
+            tm = _RE_TAG.match(rest)
             if not tm:
                 raise XunError(
                     f"invalid tag in inline object: '{rest}'", line=line_no, source_line=source_line
@@ -886,16 +909,16 @@ def apply_tag(tag: str, glyph: str, n: int, source_line: str = "") -> Any:
         return _parse_f(glyph, n, source_line)
     if tag == "x":
         s = _strip_underscores(glyph, n, source_line)
-        if not re.fullmatch(r"[0-9A-Fa-f]+", s):
+        if not _RE_HEX.fullmatch(s):
             raise XunError("invalid hex", line=n, source_line=source_line)
         return Tagged("x", glyph)
     if tag == "xb":
         s = glyph.replace("_", "")
-        if not re.fullmatch(r"[0-9A-Fa-f]*", s) or len(s) % 2 or not s:
+        if not _RE_HEX_OPT.fullmatch(s) or len(s) % 2 or not s:
             raise XunError("hex bytes must be an even number of hex digits", line=n, source_line=source_line)
         return bytes.fromhex(s)
     if tag == "o":
-        if not re.fullmatch(r"[0-7]+", glyph):
+        if not _RE_OCTAL.fullmatch(glyph):
             raise XunError("invalid octal format", line=n, source_line=source_line)
         return Tagged("o", glyph)
     if tag == "b":
@@ -905,38 +928,38 @@ def apply_tag(tag: str, glyph: str, n: int, source_line: str = "") -> Any:
             return False
         raise XunError("boolean value must be exactly 'true' or 'false'", line=n, source_line=source_line)
     if tag == "d":
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", glyph):
+        if not _RE_DATE.fullmatch(glyph):
             raise XunError("invalid date format, expected YYYY-MM-DD", line=n, source_line=source_line)
         return Tagged("d", glyph)
     if tag == "t":
-        if not re.fullmatch(r"\d{2}:\d{2}(:\d{2}(\.\d+)?)?", glyph):
+        if not _RE_TIME.fullmatch(glyph):
             raise XunError("invalid time format, expected HH:MM[:SS[.sss]]", line=n, source_line=source_line)
         return Tagged("t", glyph)
     if tag == "dt":
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})", glyph):
+        if not _RE_DATETIME.fullmatch(glyph):
             raise XunError("datetime must include ISO timezone offset (e.g. Z or +08:00)", line=n, source_line=source_line)
         return Tagged("dt", glyph)
     if tag == "tz":
-        if glyph not in {"Z", "UTC"} and not re.fullmatch(r"[+-]\d{2}:\d{2}", glyph) and not re.fullmatch(r"[A-Za-z_]+(/[A-Za-z0-9_+-]+)+", glyph):
+        if glyph not in {"Z", "UTC"} and not _RE_TZ_OFFSET.fullmatch(glyph) and not _RE_TZ_NAME.fullmatch(glyph):
             raise XunError("invalid time zone name or offset", line=n, source_line=source_line)
         return Tagged("tz", glyph)
     if tag == "du":
-        if not glyph or not re.fullmatch(r"(\d+d)?(\d+h)?(\d+m)?(\d+(\.\d+)?s)?(\d+(\.\d+)?ms)?", glyph):
+        if not glyph or not _RE_DURATION.fullmatch(glyph):
             raise XunError("invalid duration format (e.g. 1d2h30m, 500ms)", line=n, source_line=source_line)
         return Tagged("du", glyph)
     if tag == "sz":
-        if not re.fullmatch(r"\d+(\.\d+)?(B|KB|MB|GB|TB|PB|KiB|MiB|GiB|TiB|PiB)", glyph):
+        if not _RE_SIZE.fullmatch(glyph):
             raise XunError("invalid data size format (e.g. 10MiB, 3KB)", line=n, source_line=source_line)
         return Tagged("sz", glyph)
     if tag == "unix":
         _parse_unix(glyph, n, source_line)
         return Tagged("unix", glyph)
     if tag == "ver":
-        if not re.fullmatch(r"\d+(\.\d+)*", glyph):
+        if not _RE_VERSION.fullmatch(glyph):
             raise XunError("invalid version format, expected segment-separated numbers (e.g. 3.10)", line=n, source_line=source_line)
         return Tagged("ver", glyph)
     if tag == "uuid":
-        if not re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", glyph):
+        if not _RE_UUID.fullmatch(glyph):
             raise XunError("invalid UUID format, expected 8-4-4-4-12 hex with hyphens", line=n, source_line=source_line)
         return Tagged("uuid", glyph)
     if tag == "ip":
@@ -946,13 +969,13 @@ def apply_tag(tag: str, glyph: str, n: int, source_line: str = "") -> Any:
             raise XunError(f"invalid IP address '{glyph}'", line=n, source_line=source_line) from e
         return Tagged("ip", glyph)
     if tag == "b64":
-        s = re.sub(r"\s+", "", glyph)
+        s = _RE_WHITESPACE.sub("", glyph)
         try:
             return base64.b64decode(s, validate=True)
         except Exception as e:
             raise XunError("invalid Base64 payload", line=n, source_line=source_line) from e
     if tag == "c":
-        u = re.fullmatch(r"U\+([0-9A-Fa-f]{4,6})", glyph)
+        u = _RE_CODEPOINT.fullmatch(glyph)
         if u:
             cp = int(u.group(1), 16)
             if cp > 0x10FFFF:
@@ -966,23 +989,23 @@ def apply_tag(tag: str, glyph: str, n: int, source_line: str = "") -> Any:
 
 def _parse_n(g: str, n: int, source_line: str) -> int | float:
     s = _strip_underscores(g, n, source_line)
-    if re.match(r"^-?0\d", s):
+    if _RE_LEADING_ZERO.match(s):
         raise XunError("leading zeros are not allowed in numbers", line=n, source_line=source_line)
-    if re.fullmatch(r"-?\d+", s):
+    if _RE_SIGNED_INT.fullmatch(s):
         v = int(s)
         if v > 2**63 - 1 or v < -(2**63):
             raise XunError("integer overflow (exceeds signed 64-bit int)", line=n, source_line=source_line)
         return v
-    if re.fullmatch(r"-?\d+\.\d+([eE][+-]?\d+)?", s) or re.fullmatch(r"-?\d+[eE][+-]?\d+", s):
+    if _RE_FLOAT_DOT.fullmatch(s) or _RE_FLOAT_EXP.fullmatch(s):
         return float(s)
     raise XunError(f"invalid number literal '{g}'", line=n, source_line=source_line)
 
 
 def _parse_i(g: str, n: int, source_line: str) -> int:
     s = _strip_underscores(g, n, source_line)
-    if not re.fullmatch(r"-?\d+", s):
+    if not _RE_SIGNED_INT.fullmatch(s):
         raise XunError(f"invalid integer literal '{g}'", line=n, source_line=source_line)
-    if re.match(r"^-?0\d", s):
+    if _RE_LEADING_ZERO.match(s):
         raise XunError("leading zeros are not allowed in integers", line=n, source_line=source_line)
     v = int(s)
     if v > 2**63 - 1 or v < -(2**63):
@@ -992,18 +1015,18 @@ def _parse_i(g: str, n: int, source_line: str) -> int:
 
 def _parse_f(g: str, n: int, source_line: str) -> float:
     s = _strip_underscores(g, n, source_line)
-    if "." not in s and not re.search(r"[eE]", s):
+    if "." not in s and "e" not in s and "E" not in s:
         raise XunError("float !f must contain '.' or 'e'", line=n, source_line=source_line)
     return float(s)
 
 
 def _parse_unix(g: str, n: int, source_line: str) -> int | float:
     s = _strip_underscores(g, n, source_line)
-    if re.match(r"^-?0\d", s):
+    if _RE_LEADING_ZERO.match(s):
         raise XunError("leading zeros are not allowed in timestamp", line=n, source_line=source_line)
-    if re.fullmatch(r"-?\d+", s):
+    if _RE_SIGNED_INT.fullmatch(s):
         return int(s)
-    if re.fullmatch(r"-?\d+\.\d+", s):
+    if _RE_DEC_SIMPLE.fullmatch(s):
         return float(s)
     raise XunError(f"invalid unix timestamp literal '{g}'", line=n, source_line=source_line)
 
@@ -1049,7 +1072,7 @@ def _encode_dict_items(d: dict[str, Any], depth: int, out: list[str], seen: set[
         raise XunError(f"circular reference detected at path '{path}'")
     seen.add(obj_id)
     try:
-        indent = "  " * depth
+        indent = _INDENTS[depth]
         for k, v in d.items():
             current_path = f"{path}.{k}"
             key = _validate_key(k, current_path)
@@ -1081,7 +1104,7 @@ def _encode_list_items(items: list[Any] | tuple[Any, ...], depth: int, out: list
         raise XunError(f"circular reference detected at path '{path}'")
     seen.add(obj_id)
     try:
-        indent = "  " * depth
+        indent = _INDENTS[depth]
         for idx, v in enumerate(items):
             current_path = f"{path}[{idx}]"
             if isinstance(v, dict):
@@ -1197,7 +1220,8 @@ def _encode_scalar_field(indent: str, key: str, v: Any, out: list[str], path: st
     elif isinstance(v, str):
         if "\n" in v or "\r" in v:
             out.append(f"{indent}{key}: |")
-            for line in re.split(r"\r?\n", v):
+            body_norm = v.replace("\r\n", "\n").replace("\r", "\n") if "\r" in v else v
+            for line in body_norm.split("\n"):
                 out.append(f"{indent}  {line}")
             out.append(f"{indent}|")
         elif v == "":
@@ -1234,7 +1258,8 @@ def _encode_scalar_field(indent: str, key: str, v: Any, out: list[str], path: st
     elif isinstance(v, Tagged):
         if "\n" in v.value or "\r" in v.value:
             out.append(f"{indent}{key}: !{v.tag} |")
-            for line in re.split(r"\r?\n", v.value):
+            body_norm = v.value.replace("\r\n", "\n").replace("\r", "\n") if "\r" in v.value else v.value
+            for line in body_norm.split("\n"):
                 out.append(f"{indent}  {line}")
             out.append(f"{indent}|")
         else:
@@ -1249,7 +1274,8 @@ def _encode_scalar_list_item(indent: str, v: Any, out: list[str], path: str) -> 
     elif isinstance(v, str):
         if "\n" in v or "\r" in v:
             out.append(f"{indent}- |")
-            for line in re.split(r"\r?\n", v):
+            body_norm = v.replace("\r\n", "\n").replace("\r", "\n") if "\r" in v else v
+            for line in body_norm.split("\n"):
                 out.append(f"{indent}  {line}")
             out.append(f"{indent}|")
         elif v == "":
@@ -1285,7 +1311,8 @@ def _encode_scalar_list_item(indent: str, v: Any, out: list[str], path: str) -> 
     elif isinstance(v, Tagged):
         if "\n" in v.value or "\r" in v.value:
             out.append(f"{indent}- !{v.tag} |")
-            for line in re.split(r"\r?\n", v.value):
+            body_norm = v.value.replace("\r\n", "\n").replace("\r", "\n") if "\r" in v.value else v.value
+            for line in body_norm.split("\n"):
                 out.append(f"{indent}  {line}")
             out.append(f"{indent}|")
         else:

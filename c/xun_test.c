@@ -1,5 +1,6 @@
 #include "xun.h"
 
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1056,6 +1057,102 @@ static void test_rfc0002_inline_object_with_complex_tagged_values(void) {
   xun_free(doc);
 }
 
+static int values_equal(const xun_value *a, const xun_value *b) {
+  if (!a || !b || a->kind != b->kind) return 0;
+  switch (a->kind) {
+    case XUN_STRING: return strcmp(a->u.str, b->u.str) == 0;
+    case XUN_INT: return a->u.i == b->u.i;
+    case XUN_FLOAT: return a->u.f == b->u.f;
+    case XUN_BOOL: return a->u.b == b->u.b;
+    case XUN_BYTES:
+      return a->u.bytes.len == b->u.bytes.len &&
+             (a->u.bytes.len == 0 || memcmp(a->u.bytes.data, b->u.bytes.data, a->u.bytes.len) == 0);
+    case XUN_TAGGED:
+      return strcmp(a->u.tagged.tag, b->u.tagged.tag) == 0 &&
+             strcmp(a->u.tagged.value, b->u.tagged.value) == 0;
+    case XUN_LIST:
+      if (a->u.list.len != b->u.list.len) return 0;
+      for (size_t i = 0; i < a->u.list.len; i++) {
+        if (!values_equal(a->u.list.items[i], b->u.list.items[i])) return 0;
+      }
+      return 1;
+    case XUN_DICT:
+      if (a->u.dict.len != b->u.dict.len) return 0;
+      for (size_t i = 0; i < a->u.dict.len; i++) {
+        if (strcmp(a->u.dict.items[i].key, b->u.dict.items[i].key) != 0) return 0;
+        if (!values_equal(a->u.dict.items[i].val, b->u.dict.items[i].val)) return 0;
+      }
+      return 1;
+  }
+  return 0;
+}
+
+static void test_conformance_suite(const char *root) {
+  char dirpath[1024];
+  snprintf(dirpath, sizeof dirpath, "%s/testdata/conformance/valid", root);
+  DIR *vd = opendir(dirpath);
+  if (!vd) { fail("open valid conformance dir"); return; }
+  int vcount = 0;
+  struct dirent *ent;
+  while ((ent = readdir(vd)) != NULL) {
+    size_t nl = strlen(ent->d_name);
+    if (nl < 5 || strcmp(ent->d_name + nl - 4, ".xun") != 0) continue;
+    vcount++;
+    char fpath[1024];
+    snprintf(fpath, sizeof fpath, "%s/%s", dirpath, ent->d_name);
+    xun_value *doc = NULL;
+    xun_error err;
+    if (xun_parse_file(fpath, &doc, &err) != 0) {
+      fprintf(stderr, "valid %s failed at line %d: %s\n", ent->d_name, err.line, err.message);
+      fail("conformance valid parse");
+      continue;
+    }
+    char *enc = NULL;
+    size_t elen = 0;
+    if (xun_encode(doc, &enc, &elen) != 0) {
+      fail("conformance valid encode");
+      xun_free(doc);
+      continue;
+    }
+    xun_value *reparsed = NULL;
+    if (xun_parse(enc, &reparsed, &err) != 0) {
+      fprintf(stderr, "valid %s re-decode failed: %s\n", ent->d_name, err.message);
+      fail("conformance valid re-decode");
+    } else {
+      if (!values_equal(doc, reparsed)) {
+        fprintf(stderr, "valid %s round-trip mismatch\n", ent->d_name);
+        fail("conformance valid round-trip");
+      }
+      xun_free(reparsed);
+    }
+    free(enc);
+    xun_free(doc);
+  }
+  closedir(vd);
+  if (vcount == 0) fail("no valid conformance fixtures");
+
+  snprintf(dirpath, sizeof dirpath, "%s/testdata/conformance/invalid", root);
+  DIR *id = opendir(dirpath);
+  if (!id) { fail("open invalid conformance dir"); return; }
+  int icount = 0;
+  while ((ent = readdir(id)) != NULL) {
+    size_t nl = strlen(ent->d_name);
+    if (nl < 5 || strcmp(ent->d_name + nl - 4, ".xun") != 0) continue;
+    icount++;
+    char fpath[1024];
+    snprintf(fpath, sizeof fpath, "%s/%s", dirpath, ent->d_name);
+    xun_value *doc = NULL;
+    xun_error err;
+    if (xun_parse_file(fpath, &doc, &err) == 0) {
+      fprintf(stderr, "invalid %s unexpectedly succeeded\n", ent->d_name);
+      fail("conformance invalid should fail");
+      xun_free(doc);
+    }
+  }
+  closedir(id);
+  if (icount == 0) fail("no invalid conformance fixtures");
+}
+
 int main(int argc, char **argv) {
   const char *root = argc > 1 ? argv[1] : "..";
   test_example(root);
@@ -1103,6 +1200,7 @@ int main(int argc, char **argv) {
   test_rfc0002_traditional_compact_array_regression();
   test_rfc0002_end_as_inline_object_value();
   test_rfc0002_inline_object_with_complex_tagged_values();
+  test_conformance_suite(root);
   expect_err("a: 1\na: 2\n", "duplicate");
   expect_err("x: !f 8080\n", "float");
   expect_err("a: |\n  hi\n", "multiline");

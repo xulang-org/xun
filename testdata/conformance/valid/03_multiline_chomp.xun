@@ -1,0 +1,24 @@
+exact_block: |
+  line 1
+
+  line 3
+|
+strip_block: |-
+  x
+
+|
+clip_block: |+
+  x
+|
+sql_block: |SQL
+  SELECT *
+  # literal hash
+  end
+SQL
+md_strip: |MD-
+  title
+
+MD
+md_clip: |MD+
+  body
+MD # closer comment

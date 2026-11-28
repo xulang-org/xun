@@ -1,4 +1,4 @@
-.PHONY: test test-js test-python test-go test-rust test-java test-c clean
+.PHONY: test test-js test-python test-go test-rust test-java test-c test-c-asan bench clean
 
 test: test-js test-python test-go test-rust test-java test-c
 
@@ -19,6 +19,12 @@ test-java:
 
 test-c:
 	$(MAKE) -C c test
+
+test-c-asan:
+	$(MAKE) -C c test-asan
+
+bench:
+	python3 bench/run_bench.py
 
 clean:
 	$(MAKE) -C c clean

@@ -19,6 +19,53 @@ public final class Xun {
   private static final int MAX_BYTES = 1024 * 1024;
   private static final int MAX_DEPTH = 64;
 
+  private static final Pattern OCTAL_RE = Pattern.compile("^[0-7]+$");
+  private static final Pattern HEX_RE = Pattern.compile("^[0-9A-Fa-f]+$");
+  private static final Pattern HEX_OPT_RE = Pattern.compile("^[0-9A-Fa-f]*$");
+  private static final Pattern INT_RE = Pattern.compile("^-?\\d+$");
+  private static final Pattern LEADING_ZERO_RE = Pattern.compile("^-?0\\d.*");
+  private static final Pattern DEC_SIMPLE_RE = Pattern.compile("^-?\\d+\\.\\d+$");
+  private static final Pattern FLOAT_DOT_RE = Pattern.compile("^-?\\d+\\.\\d+([eE][+-]?\\d+)?$");
+  private static final Pattern FLOAT_EXP_RE = Pattern.compile("^-?\\d+[eE][+-]?\\d+$");
+  private static final Pattern TAG_RE = Pattern.compile("^!([A-Za-z_][A-Za-z0-9_]*)(.*)$");
+  private static final Pattern MULTILINE_RE = Pattern.compile("^\\|([A-Za-z_][A-Za-z0-9_]*)([-+]?)$");
+  private static final Pattern DATE_RE = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}$");
+  private static final Pattern TIME_RE = Pattern.compile("^\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?$");
+  private static final Pattern DT_RE =
+      Pattern.compile("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$");
+  private static final Pattern TZ_OFFSET_RE = Pattern.compile("^[+-]\\d{2}:\\d{2}$");
+  private static final Pattern TZ_NAME_RE = Pattern.compile("^[A-Za-z_]+(/[A-Za-z0-9_+-]+)+$");
+  private static final Pattern SIZE_RE =
+      Pattern.compile("^(\\d+(?:\\.\\d+)?)(B|KB|MB|GB|TB|PB|KiB|MiB|GiB|TiB|PiB)$");
+  private static final Pattern VER_RE = Pattern.compile("^\\d+(\\.\\d+)*$");
+  private static final Pattern UUID_RE =
+      Pattern.compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
+  private static final Pattern IPV6_CHARS_RE = Pattern.compile("^[0-9a-fA-F:]+$");
+  private static final Pattern DIGITS_RE = Pattern.compile("^\\d+$");
+  private static final Pattern CODEPOINT_RE = Pattern.compile("^U\\+([0-9A-Fa-f]{4,6})$");
+  private static final Pattern WHITESPACE_RE = Pattern.compile("\\s+");
+  private static final Pattern DOT_RE = Pattern.compile("\\.");
+
+  private static final char[] HEX_LOWER = "0123456789abcdef".toCharArray();
+  private static final char[] HEX_UPPER = "0123456789ABCDEF".toCharArray();
+  private static final String[] INDENTS = new String[MAX_DEPTH + 2];
+
+  static {
+    StringBuilder sb = new StringBuilder((MAX_DEPTH + 1) * 2);
+    for (int i = 0; i < INDENTS.length; i++) {
+      INDENTS[i] = sb.toString();
+      sb.append("  ");
+    }
+  }
+
+  private static String indentOf(int depth) {
+    return depth >= 0 && depth < INDENTS.length ? INDENTS[depth] : "  ".repeat(depth);
+  }
+
+  private static String stripWhitespace(String s) {
+    return WHITESPACE_RE.matcher(s).replaceAll("");
+  }
+
   private Xun() {}
 
   public static final class Tagged {
@@ -65,7 +112,7 @@ public final class Xun {
         return arr;
       }
       if (tag.equals("b64")) {
-        return Base64.getDecoder().decode(value.replaceAll("\\s+", ""));
+        return Base64.getDecoder().decode(stripWhitespace(value));
       }
       throw new Error("cannot convert !" + tag + " to raw bytes");
     }
@@ -93,12 +140,12 @@ public final class Xun {
 
     public Number toNumber() {
       if (tag.equals("o")) {
-        if (!value.matches("^[0-7]+$")) throw new Error("invalid octal: " + value);
+        if (!OCTAL_RE.matcher(value).matches()) throw new Error("invalid octal: " + value);
         return parseBigInteger(value, 8);
       }
       if (tag.equals("x")) {
         String s = value.replace("_", "");
-        if (!s.matches("^[0-9A-Fa-f]+$")) throw new Error("invalid hex: " + value);
+        if (!HEX_RE.matcher(s).matches()) throw new Error("invalid hex: " + value);
         return parseBigInteger(s, 16);
       }
       if (tag.equals("unix")) {
@@ -106,7 +153,7 @@ public final class Xun {
       }
       if (tag.equals("n") || tag.equals("i") || tag.equals("f")) {
         String s = value.replace("_", "");
-        if (s.matches("^-?\\d+$")) {
+        if (INT_RE.matcher(s).matches()) {
           try {
             return Long.parseLong(s);
           } catch (NumberFormatException e) {
@@ -166,8 +213,7 @@ public final class Xun {
   }
 
   public static long parseSize(String s) {
-    Pattern p = Pattern.compile("^(\\d+(?:\\.\\d+)?)(B|KB|MB|GB|TB|PB|KiB|MiB|GiB|TiB|PiB)$");
-    Matcher m = p.matcher(s);
+    Matcher m = SIZE_RE.matcher(s);
     if (!m.matches()) throw new Error("invalid size format: " + s);
     double num = Double.parseDouble(m.group(1));
     String unit = m.group(2);
@@ -218,7 +264,7 @@ public final class Xun {
   }
 
   public static int[] parseVersion(String s) {
-    String[] parts = s.split("\\.");
+    String[] parts = DOT_RE.split(s);
     int[] res = new int[parts.length];
     for (int i = 0; i < parts.length; i++) {
       res[i] = Integer.parseInt(parts[i]);
@@ -294,11 +340,25 @@ public final class Xun {
 
   public static Map<String, Object> parse(String source) {
     if (source == null) throw new Error("source must be a string");
-    if (source.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) {
-      throw new Error("document exceeds 1MB");
+    int utf8Len = 0;
+    int len = source.length();
+    if (len > MAX_BYTES) throw new Error("document exceeds 1MB");
+    for (int i = 0; i < len; i++) {
+      char ch = source.charAt(i);
+      if (ch == '\0') throw new Error("NUL is not allowed");
+      if (ch < 0x80) {
+        utf8Len += 1;
+      } else if (ch < 0x800) {
+        utf8Len += 2;
+      } else if (Character.isHighSurrogate(ch) && i + 1 < len && Character.isLowSurrogate(source.charAt(i + 1))) {
+        utf8Len += 4;
+        i++;
+      } else {
+        utf8Len += 3;
+      }
+      if (utf8Len > MAX_BYTES) throw new Error("document exceeds 1MB");
     }
-    if (source.indexOf('\0') >= 0) throw new Error("NUL is not allowed");
-    if (!source.isEmpty() && source.charAt(0) == '\uFEFF') source = source.substring(1);
+    if (len > 0 && source.charAt(0) == '\uFEFF') source = source.substring(1);
     return new Parser(splitLines(source)).parseDocument();
   }
 
@@ -310,9 +370,9 @@ public final class Xun {
     if (map.isEmpty()) {
       return "";
     }
-    List<String> lines = new ArrayList<>();
-    encodeMap(map, 0, lines);
-    return String.join("\n", lines) + "\n";
+    StringBuilder sb = new StringBuilder(Math.max(256, map.size() * 32));
+    encodeMap(map, 0, sb);
+    return sb.toString();
   }
 
   public static String dump(Object value) {
@@ -599,7 +659,7 @@ public final class Xun {
         } else if (rest.startsWith("\"")) {
           value = parseQuotedString(rest, lineNo);
         } else if (rest.startsWith("!")) {
-          Matcher tm = Pattern.compile("^!([A-Za-z_][A-Za-z0-9_]*)(.*)$").matcher(rest);
+          Matcher tm = TAG_RE.matcher(rest);
           if (!tm.matches()) throw new Error("invalid tag in inline object: '" + rest + "'", lineNo);
           String itag = tm.group(1);
           String tail = tm.group(2);
@@ -682,7 +742,7 @@ public final class Xun {
     }
 
     Object parseTagged(String raw, int parentIndent, int lineNo, int depth, String valueKey) {
-      Matcher m = Pattern.compile("^!([A-Za-z_][A-Za-z0-9_]*)(.*)$").matcher(raw);
+      Matcher m = TAG_RE.matcher(raw);
       if (!m.matches()) throw new Error("invalid type tag", lineNo);
       String tag = m.group(1);
       String rest = m.group(2);
@@ -859,7 +919,7 @@ public final class Xun {
     if (raw.equals("|")) return new Ml("|", "exact");
     if (raw.equals("|-")) return new Ml("|", "strip");
     if (raw.equals("|+")) return new Ml("|", "clip");
-    Matcher m = Pattern.compile("^\\|([A-Za-z_][A-Za-z0-9_]*)([-+]?)$").matcher(raw);
+    Matcher m = MULTILINE_RE.matcher(raw);
     if (m.matches()) {
       String chomp = m.group(2).equals("-") ? "strip" : m.group(2).equals("+") ? "clip" : "exact";
       return new Ml(m.group(1), chomp);
@@ -927,12 +987,18 @@ public final class Xun {
     return s.replace("_", "");
   }
 
-  private static String hexEncode(byte[] b) {
-    StringBuilder sb = new StringBuilder(b.length * 2);
-    for (byte x : b) {
-      sb.append(String.format("%02x", x));
+  private static String hexEncodeWithTable(byte[] b, char[] table) {
+    char[] out = new char[b.length * 2];
+    for (int i = 0; i < b.length; i++) {
+      int v = b[i] & 0xFF;
+      out[i * 2] = table[v >>> 4];
+      out[i * 2 + 1] = table[v & 0x0F];
     }
-    return sb.toString();
+    return new String(out);
+  }
+
+  private static String hexEncode(byte[] b) {
+    return hexEncodeWithTable(b, HEX_LOWER);
   }
 
   // Glyphs that JavaScript Number() would coerce, plus syntactic specials.
@@ -1040,12 +1106,12 @@ public final class Xun {
         return parseF(glyph, n);
       case "x": {
         String s = stripUnderscores(glyph, n);
-        if (!s.matches("^[0-9A-Fa-f]+$")) throw new Error("invalid hex", n);
+        if (!HEX_RE.matcher(s).matches()) throw new Error("invalid hex", n);
         return new Tagged("x", glyph);
       }
       case "xb": {
         String s = glyph.replace("_", "");
-        if (!s.matches("^[0-9A-Fa-f]*$") || s.length() % 2 != 0 || s.isEmpty()) {
+        if (!HEX_OPT_RE.matcher(s).matches() || s.length() % 2 != 0 || s.isEmpty()) {
           throw new Error("hex bytes must be an even number of digits", n);
         }
         byte[] b = new byte[s.length() / 2];
@@ -1055,7 +1121,7 @@ public final class Xun {
         return b;
       }
       case "o": {
-        if (!glyph.matches("^[0-7]+$")) throw new Error("invalid octal", n);
+        if (!OCTAL_RE.matcher(glyph).matches()) throw new Error("invalid octal", n);
         return new Tagged("o", glyph);
       }
       case "b": {
@@ -1064,33 +1130,36 @@ public final class Xun {
         throw new Error("boolean must be true or false", n);
       }
       case "d": {
-        if (!glyph.matches("^\\d{4}-\\d{2}-\\d{2}$")) throw new Error("invalid date", n);
+        if (!DATE_RE.matcher(glyph).matches()) throw new Error("invalid date", n);
         return new Tagged("d", glyph);
       }
       case "t": {
-        if (!glyph.matches("^\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?$")) throw new Error("invalid time", n);
+        if (!TIME_RE.matcher(glyph).matches()) throw new Error("invalid time", n);
         return new Tagged("t", glyph);
       }
       case "dt": {
-        if (!glyph.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$")) {
+        if (!DT_RE.matcher(glyph).matches()) {
           throw new Error("datetime must include a timezone offset", n);
         }
         return new Tagged("dt", glyph);
       }
       case "tz": {
-        if (!glyph.equals("Z") && !glyph.equals("UTC") && !glyph.matches("^[+-]\\d{2}:\\d{2}$") && !glyph.matches("^[A-Za-z_]+(/[A-Za-z0-9_+-]+)+$")) {
+        if (!glyph.equals("Z")
+            && !glyph.equals("UTC")
+            && !TZ_OFFSET_RE.matcher(glyph).matches()
+            && !TZ_NAME_RE.matcher(glyph).matches()) {
           throw new Error("invalid time zone", n);
         }
         return new Tagged("tz", glyph);
       }
       case "du": {
-        if (glyph.isEmpty() || !glyph.matches("^(\\d+d)?(\\d+h)?(\\d+m)?(\\d+(\\.\\d+)?s)?(\\d+(\\.\\d+)?ms)?$")) {
+        if (glyph.isEmpty() || !DURATION_RE.matcher(glyph).matches()) {
           throw new Error("invalid duration", n);
         }
         return new Tagged("du", glyph);
       }
       case "sz": {
-        if (!glyph.matches("^\\d+(\\.\\d+)?(B|KB|MB|GB|TB|PB|KiB|MiB|GiB|TiB|PiB)$")) {
+        if (!SIZE_RE.matcher(glyph).matches()) {
           throw new Error("invalid data size", n);
         }
         return new Tagged("sz", glyph);
@@ -1099,11 +1168,11 @@ public final class Xun {
         parseUnix(glyph, n);
         return new Tagged("unix", glyph);
       case "ver": {
-        if (!glyph.matches("^\\d+(\\.\\d+)*$")) throw new Error("invalid version", n);
+        if (!VER_RE.matcher(glyph).matches()) throw new Error("invalid version", n);
         return new Tagged("ver", glyph);
       }
       case "uuid": {
-        if (!glyph.matches("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")) {
+        if (!UUID_RE.matcher(glyph).matches()) {
           throw new Error("invalid uuid", n);
         }
         return new Tagged("uuid", glyph);
@@ -1113,7 +1182,7 @@ public final class Xun {
         return new Tagged("ip", glyph);
       }
       case "b64": {
-        String s = glyph.replaceAll("\\s+", "");
+        String s = stripWhitespace(glyph);
         try {
           return Base64.getDecoder().decode(s);
         } catch (Exception e) {
@@ -1121,7 +1190,7 @@ public final class Xun {
         }
       }
       case "c": {
-        Matcher u = Pattern.compile("^U\\+([0-9A-Fa-f]{4,6})$").matcher(glyph);
+        Matcher u = CODEPOINT_RE.matcher(glyph);
         if (u.matches()) {
           int cp = Integer.parseInt(u.group(1), 16);
           if (cp > 0x10FFFF) throw new Error("invalid code point", n);
@@ -1139,15 +1208,15 @@ public final class Xun {
 
   private static Object parseN(String g, int n) {
     String s = stripUnderscores(g, n);
-    if (s.matches("^-?0\\d.*")) throw new Error("leading zeros are not allowed", n);
-    if (s.matches("^-?\\d+$")) {
+    if (LEADING_ZERO_RE.matcher(s).matches()) throw new Error("leading zeros are not allowed", n);
+    if (INT_RE.matcher(s).matches()) {
       try {
         return Long.parseLong(s);
       } catch (NumberFormatException e) {
         throw new Error("integer overflow", n);
       }
     }
-    if (s.matches("^-?\\d+\\.\\d+([eE][+-]?\\d+)?$") || s.matches("^-?\\d+[eE][+-]?\\d+$")) {
+    if (FLOAT_DOT_RE.matcher(s).matches() || FLOAT_EXP_RE.matcher(s).matches()) {
       return Double.parseDouble(s);
     }
     throw new Error("invalid number", n);
@@ -1155,8 +1224,8 @@ public final class Xun {
 
   private static long parseI(String g, int n) {
     String s = stripUnderscores(g, n);
-    if (!s.matches("^-?\\d+$")) throw new Error("invalid integer", n);
-    if (s.matches("^-?0\\d.*")) throw new Error("leading zeros are not allowed", n);
+    if (!INT_RE.matcher(s).matches()) throw new Error("invalid integer", n);
+    if (LEADING_ZERO_RE.matcher(s).matches()) throw new Error("leading zeros are not allowed", n);
     try {
       return Long.parseLong(s);
     } catch (NumberFormatException e) {
@@ -1174,39 +1243,40 @@ public final class Xun {
 
   private static Object parseUnix(String g, int n) {
     String s = stripUnderscores(g, n);
-    if (s.matches("^-?0\\d.*")) throw new Error("leading zeros are not allowed", n);
-    if (s.matches("^-?\\d+$")) return Long.parseLong(s);
-    if (s.matches("^-?\\d+\\.\\d+$")) return Double.parseDouble(s);
+    if (LEADING_ZERO_RE.matcher(s).matches()) throw new Error("leading zeros are not allowed", n);
+    if (INT_RE.matcher(s).matches()) return Long.parseLong(s);
+    if (DEC_SIMPLE_RE.matcher(s).matches()) return Double.parseDouble(s);
     throw new Error("invalid unix timestamp", n);
   }
 
   private static boolean isIp(String s) {
-    String[] parts = s.split("\\.");
-    if (parts.length == 4) {
+    if (s.indexOf(':') < 0) {
+      String[] parts = DOT_RE.split(s, -1);
+      if (parts.length != 4) return false;
       for (String p : parts) {
-        if (!p.matches("^\\d+$")) return false;
+        if (!DIGITS_RE.matcher(p).matches()) return false;
         int num = Integer.parseInt(p);
         if (num < 0 || num > 255 || !String.valueOf(num).equals(p)) return false;
       }
       return true;
     }
-    return s.contains(":") && !s.contains(":::") && s.matches("^[0-9a-fA-F:]+$");
+    return !s.contains(":::") && IPV6_CHARS_RE.matcher(s).matches();
   }
 
   // --- Encoder ---
 
-  /** Encode a double/float as !i when integral (JS Number.isInteger), else !f. */
-  private static String encodeNumberTag(Number v) {
+  /** Append double/float as !i when integral (JS Number.isInteger), else !f. */
+  private static void appendNumberTag(Number v, StringBuilder sb) {
     double d = v.doubleValue();
     if (!Double.isNaN(d) && !Double.isInfinite(d) && d == Math.rint(d) && d >= Long.MIN_VALUE && d <= Long.MAX_VALUE) {
-      return "!i " + (long) d;
+      sb.append("!i ").append((long) d);
+      return;
     }
-    String s = String.valueOf(d);
-    if (Float.class.isInstance(v)) s = String.valueOf(v.floatValue());
+    String s = (v instanceof Float) ? String.valueOf(v.floatValue()) : String.valueOf(d);
+    sb.append("!f ").append(s);
     if (!s.contains(".") && !s.contains("e") && !s.contains("E")) {
-      s += ".0";
+      sb.append(".0");
     }
-    return "!f " + s;
   }
 
   private static String validateKey(String key) {
@@ -1219,175 +1289,117 @@ public final class Xun {
     return key;
   }
 
-  private static void encodeMap(Map<?, ?> map, int depth, List<String> lines) {
-    if (depth > MAX_DEPTH) throw new Error("nesting depth exceeds limit");
-    String indent = "  ".repeat(depth);
-    for (Map.Entry<?, ?> entry : map.entrySet()) {
-      String key = validateKey(String.valueOf(entry.getKey()));
-      Object v = entry.getValue();
-      if (v instanceof Map) {
-        Map<?, ?> sub = (Map<?, ?>) v;
-        if (sub.isEmpty()) {
-          lines.add(indent + key + ": {}");
-        } else {
-          lines.add(indent + key + ":");
-          encodeMap(sub, depth + 1, lines);
-        }
-      } else if (v instanceof List) {
-        List<?> sub = (List<?>) v;
-        if (sub.isEmpty()) {
-          lines.add(indent + key + ": []");
-        } else {
-          lines.add(indent + key + ":");
-          encodeList(sub, depth + 1, lines);
-        }
-      } else if (v instanceof String) {
-        String s = (String) v;
-        if (s.contains("\n") || s.contains("\r")) {
-          lines.add(indent + key + ": |");
-          for (String line : s.split("\\R", -1)) {
-            lines.add(indent + "  " + line);
-          }
-          lines.add(indent + "|");
-        } else if (s.isEmpty()) {
-          lines.add(indent + key + ":");
-        } else {
-          lines.add(indent + key + ": " + encodeStringGlyph(s));
-        }
-      } else if (v instanceof Boolean) {
-        lines.add(indent + key + ": !b " + (((Boolean) v) ? "true" : "false"));
-      } else if (v instanceof Long || v instanceof Integer || v instanceof Short || v instanceof Byte) {
-        lines.add(indent + key + ": !i " + v);
-      } else if (v instanceof Double || v instanceof Float) {
-        lines.add(indent + key + ": " + encodeNumberTag((Number) v));
-      } else if (v instanceof byte[]) {
-        lines.add(indent + key + ": !xb " + hexEncode((byte[]) v).toUpperCase());
-      } else if (v instanceof java.time.Instant) {
-        lines.add(indent + key + ": !dt " + v);
-      } else if (v instanceof java.time.LocalDate) {
-        lines.add(indent + key + ": !d " + v);
-      } else if (v instanceof java.time.LocalTime) {
-        lines.add(indent + key + ": !t " + v);
-      } else if (v instanceof java.time.ZoneId) {
-        lines.add(indent + key + ": !tz " + v);
-      } else if (v instanceof java.time.Duration) {
-        lines.add(indent + key + ": !du " + durationToGlyph((java.time.Duration) v));
-      } else if (v instanceof Character) {
-        lines.add(indent + key + ": !c " + v);
-      } else if (v instanceof int[]) {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < ((int[]) v).length; i++) {
-          if (i > 0) sb.append('.');
-          sb.append(((int[]) v)[i]);
-        }
-        lines.add(indent + key + ": !ver " + sb);
-      } else if (v instanceof java.util.UUID) {
-        lines.add(indent + key + ": !uuid " + v);
-      } else if (v instanceof java.net.InetAddress) {
-        lines.add(indent + key + ": !ip " + ((java.net.InetAddress) v).getHostAddress());
-      } else if (v instanceof java.util.Date) {
-        lines.add(indent + key + ": !dt " + ((java.util.Date) v).toInstant().toString());
-      } else if (v instanceof Tagged) {
-        Tagged t = (Tagged) v;
-        if (t.value.contains("\n") || t.value.contains("\r")) {
-          lines.add(indent + key + ": !" + t.tag + " |");
-          for (String line : t.value.split("\\R", -1)) {
-            lines.add(indent + "  " + line);
-          }
-          lines.add(indent + "|");
-        } else {
-          lines.add(indent + key + ": !" + t.tag + " " + t.value);
-        }
-      } else if (v == null) {
-        lines.add(indent + key + ":");
-      } else {
-        throw new Error("unsupported value type: " + v.getClass().getName() + " for key '" + key + "'");
+  private static void appendMultilineLines(String s, String indent, StringBuilder sb) {
+    int len = s.length();
+    int start = 0;
+    for (int i = 0; i <= len; i++) {
+      boolean atEnd = i == len;
+      char c = atEnd ? 0 : s.charAt(i);
+      if (!atEnd && c != '\n' && c != '\r' && c != '\u0085' && c != '\u2028' && c != '\u2029') {
+        continue;
       }
+      sb.append(indent).append("  ").append(s, start, i).append('\n');
+      if (c == '\r' && i + 1 < len && s.charAt(i + 1) == '\n') i++;
+      start = i + 1;
     }
   }
 
-  private static void encodeList(List<?> items, int depth, List<String> lines) {
-    if (depth > MAX_DEPTH) throw new Error("nesting depth exceeds limit");
-    String indent = "  ".repeat(depth);
-    for (Object v : items) {
-      if (v instanceof Map) {
-        Map<?, ?> sub = (Map<?, ?>) v;
-        if (sub.isEmpty()) {
-          lines.add(indent + "- {}");
-        } else {
-          lines.add(indent + "-");
-          encodeMap(sub, depth + 1, lines);
-        }
-      } else if (v instanceof List) {
-        List<?> sub = (List<?>) v;
-        if (sub.isEmpty()) {
-          lines.add(indent + "- []");
-        } else {
-          lines.add(indent + "-");
-          encodeList(sub, depth + 1, lines);
-        }
-      } else if (v instanceof String) {
-        String s = (String) v;
-        if (s.contains("\n") || s.contains("\r")) {
-          lines.add(indent + "- |");
-          for (String line : s.split("\\R", -1)) {
-            lines.add(indent + "  " + line);
-          }
-          lines.add(indent + "|");
-        } else if (s.isEmpty()) {
-          lines.add(indent + "-");
-        } else {
-          lines.add(indent + "- " + encodeStringGlyph(s));
-        }
-      } else if (v instanceof Boolean) {
-        lines.add(indent + "- !b " + (((Boolean) v) ? "true" : "false"));
-      } else if (v instanceof Long || v instanceof Integer || v instanceof Short || v instanceof Byte) {
-        lines.add(indent + "- !i " + v);
-      } else if (v instanceof Double || v instanceof Float) {
-        lines.add(indent + "- " + encodeNumberTag((Number) v));
-      } else if (v instanceof byte[]) {
-        lines.add(indent + "- !xb " + hexEncode((byte[]) v).toUpperCase());
-      } else if (v instanceof java.time.Instant) {
-        lines.add(indent + "- !dt " + v);
-      } else if (v instanceof java.time.LocalDate) {
-        lines.add(indent + "- !d " + v);
-      } else if (v instanceof java.time.LocalTime) {
-        lines.add(indent + "- !t " + v);
-      } else if (v instanceof java.time.ZoneId) {
-        lines.add(indent + "- !tz " + v);
-      } else if (v instanceof java.time.Duration) {
-        lines.add(indent + "- !du " + durationToGlyph((java.time.Duration) v));
-      } else if (v instanceof Character) {
-        lines.add(indent + "- !c " + v);
-      } else if (v instanceof int[]) {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < ((int[]) v).length; i++) {
-          if (i > 0) sb.append('.');
-          sb.append(((int[]) v)[i]);
-        }
-        lines.add(indent + "- !ver " + sb);
-      } else if (v instanceof java.util.UUID) {
-        lines.add(indent + "- !uuid " + v);
-      } else if (v instanceof java.net.InetAddress) {
-        lines.add(indent + "- !ip " + ((java.net.InetAddress) v).getHostAddress());
-      } else if (v instanceof java.util.Date) {
-        lines.add(indent + "- !dt " + ((java.util.Date) v).toInstant().toString());
-      } else if (v instanceof Tagged) {
-        Tagged t = (Tagged) v;
-        if (t.value.contains("\n") || t.value.contains("\r")) {
-          lines.add(indent + "- !" + t.tag + " |");
-          for (String line : t.value.split("\\R", -1)) {
-            lines.add(indent + "  " + line);
-          }
-          lines.add(indent + "|");
-        } else {
-          lines.add(indent + "- !" + t.tag + " " + t.value);
-        }
-      } else if (v == null) {
-        lines.add(indent + "-");
+  private static void appendEncodedValue(String indent, String lead, Object v, int depth, StringBuilder sb, String keyForError) {
+    if (v instanceof Map) {
+      Map<?, ?> sub = (Map<?, ?>) v;
+      if (sub.isEmpty()) {
+        sb.append(indent).append(lead).append(" {}\n");
       } else {
-        throw new Error("unsupported list item type: " + v.getClass().getName());
+        sb.append(indent).append(lead).append('\n');
+        encodeMap(sub, depth + 1, sb);
       }
+    } else if (v instanceof List) {
+      List<?> sub = (List<?>) v;
+      if (sub.isEmpty()) {
+        sb.append(indent).append(lead).append(" []\n");
+      } else {
+        sb.append(indent).append(lead).append('\n');
+        encodeList(sub, depth + 1, sb);
+      }
+    } else if (v instanceof String) {
+      String s = (String) v;
+      if (s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0) {
+        sb.append(indent).append(lead).append(" |\n");
+        appendMultilineLines(s, indent, sb);
+        sb.append(indent).append("|\n");
+      } else if (s.isEmpty()) {
+        sb.append(indent).append(lead).append('\n');
+      } else {
+        sb.append(indent).append(lead).append(' ').append(encodeStringGlyph(s)).append('\n');
+      }
+    } else if (v instanceof Boolean) {
+      sb.append(indent).append(lead).append(((Boolean) v) ? " !b true\n" : " !b false\n");
+    } else if (v instanceof Long || v instanceof Integer || v instanceof Short || v instanceof Byte) {
+      sb.append(indent).append(lead).append(" !i ").append(v).append('\n');
+    } else if (v instanceof Double || v instanceof Float) {
+      sb.append(indent).append(lead).append(' ');
+      appendNumberTag((Number) v, sb);
+      sb.append('\n');
+    } else if (v instanceof byte[]) {
+      sb.append(indent).append(lead).append(" !xb ").append(hexEncodeWithTable((byte[]) v, HEX_UPPER)).append('\n');
+    } else if (v instanceof java.time.Instant) {
+      sb.append(indent).append(lead).append(" !dt ").append(v).append('\n');
+    } else if (v instanceof java.time.LocalDate) {
+      sb.append(indent).append(lead).append(" !d ").append(v).append('\n');
+    } else if (v instanceof java.time.LocalTime) {
+      sb.append(indent).append(lead).append(" !t ").append(v).append('\n');
+    } else if (v instanceof java.time.ZoneId) {
+      sb.append(indent).append(lead).append(" !tz ").append(v).append('\n');
+    } else if (v instanceof java.time.Duration) {
+      sb.append(indent).append(lead).append(" !du ").append(durationToGlyph((java.time.Duration) v)).append('\n');
+    } else if (v instanceof Character) {
+      sb.append(indent).append(lead).append(" !c ").append(v).append('\n');
+    } else if (v instanceof int[]) {
+      sb.append(indent).append(lead).append(" !ver ");
+      int[] parts = (int[]) v;
+      for (int i = 0; i < parts.length; i++) {
+        if (i > 0) sb.append('.');
+        sb.append(parts[i]);
+      }
+      sb.append('\n');
+    } else if (v instanceof java.util.UUID) {
+      sb.append(indent).append(lead).append(" !uuid ").append(v).append('\n');
+    } else if (v instanceof java.net.InetAddress) {
+      sb.append(indent).append(lead).append(" !ip ").append(((java.net.InetAddress) v).getHostAddress()).append('\n');
+    } else if (v instanceof java.util.Date) {
+      sb.append(indent).append(lead).append(" !dt ").append(((java.util.Date) v).toInstant()).append('\n');
+    } else if (v instanceof Tagged) {
+      Tagged t = (Tagged) v;
+      if (t.value.indexOf('\n') >= 0 || t.value.indexOf('\r') >= 0) {
+        sb.append(indent).append(lead).append(" !").append(t.tag).append(" |\n");
+        appendMultilineLines(t.value, indent, sb);
+        sb.append(indent).append("|\n");
+      } else {
+        sb.append(indent).append(lead).append(" !").append(t.tag).append(' ').append(t.value).append('\n');
+      }
+    } else if (v == null) {
+      sb.append(indent).append(lead).append('\n');
+    } else if (keyForError != null) {
+      throw new Error("unsupported value type: " + v.getClass().getName() + " for key '" + keyForError + "'");
+    } else {
+      throw new Error("unsupported list item type: " + v.getClass().getName());
+    }
+  }
+
+  private static void encodeMap(Map<?, ?> map, int depth, StringBuilder sb) {
+    if (depth > MAX_DEPTH) throw new Error("nesting depth exceeds limit");
+    String indent = indentOf(depth);
+    for (Map.Entry<?, ?> entry : map.entrySet()) {
+      String key = validateKey(String.valueOf(entry.getKey()));
+      appendEncodedValue(indent, key + ":", entry.getValue(), depth, sb, key);
+    }
+  }
+
+  private static void encodeList(List<?> items, int depth, StringBuilder sb) {
+    if (depth > MAX_DEPTH) throw new Error("nesting depth exceeds limit");
+    String indent = indentOf(depth);
+    for (Object v : items) {
+      appendEncodedValue(indent, "-", v, depth, sb, null);
     }
   }
 }

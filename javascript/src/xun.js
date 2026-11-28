@@ -124,28 +124,77 @@ export class Tagged {
   }
 }
 
+const RE_UUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const RE_OCTAL = /^[0-7]+$/;
+const RE_HEX = /^[0-9A-Fa-f]+$/;
+const RE_HEX_OPT = /^[0-9A-Fa-f]*$/;
+const RE_CODEPOINT = /^U\+([0-9A-Fa-f]{4,6})$/;
+const RE_SIZE = /^(\d+(?:\.\d+)?)(B|KB|MB|GB|TB|PB|KiB|MiB|GiB|TiB|PiB)$/;
+const RE_DURATION = /^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?(?:(\d+(?:\.\d+)?)ms)?$/;
+const RE_VERSION = /^\d+(?:\.\d+)*$/;
+const RE_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const RE_TIME = /^\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/;
+const RE_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+const RE_TZ_OFFSET = /^[+-]\d{2}:\d{2}$/;
+const RE_TZ_NAME = /^[A-Za-z_]+(\/[A-Za-z0-9_+-]+)+$/;
+const RE_TAG = /^!([A-Za-z_][A-Za-z0-9_]*)(.*)$/;
+const RE_END_KEY = /^end\s+(\S+)$/;
+const RE_MULTILINE = /^\|([A-Za-z_][A-Za-z0-9_]*)([-+]?)$/;
+const RE_LEADING_ZERO = /^-?0\d/;
+const RE_INT = /^-?\d+$/;
+const RE_FLOAT_DOT = /^-?\d+\.\d+([eE][+-]?\d+)?$/;
+const RE_FLOAT_EXP = /^-?\d+[eE][+-]?\d+$/;
+const RE_DEC_SIMPLE = /^-?\d+\.\d+$/;
+const RE_DIGITS = /^\d+$/;
+const RE_IPV6 = /^[0-9a-fA-F:]+$/;
+const RE_WHITESPACE = /\s+/g;
+const RE_TRAILING_WS = /[ \t]+$/;
+const RE_TRAILING_NL = /\n+$/;
+const RE_LINE_SPLIT = /\r?\n/;
+const RE_EXP = /[eE]/;
+const RE_UNDERSCORES = /_/g;
+
+const SIZE_UNITS = {
+  B: 1,
+  KB: 1000,
+  MB: 1000 ** 2,
+  GB: 1000 ** 3,
+  TB: 1000 ** 4,
+  PB: 1000 ** 5,
+  KiB: 1024,
+  MiB: 1024 ** 2,
+  GiB: 1024 ** 3,
+  TiB: 1024 ** 4,
+  PiB: 1024 ** 5,
+};
+
+const MAX_BYTES = 1024 * 1024;
+const MAX_DEPTH = 64;
+const INDENTS = Array.from({ length: MAX_DEPTH + 2 }, (_, i) => "  ".repeat(i));
+const HEX_UPPER = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0").toUpperCase());
+const HEX_LOWER = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"));
+
+function encodeHexUpper(bytes) {
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) out += HEX_UPPER[bytes[i]];
+  return out;
+}
+
+function encodeHexLower(bytes) {
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) out += HEX_LOWER[bytes[i]];
+  return out;
+}
+
 export function parseSize(s) {
-  const units = {
-    B: 1,
-    KB: 1000,
-    MB: 1000 ** 2,
-    GB: 1000 ** 3,
-    TB: 1000 ** 4,
-    PB: 1000 ** 5,
-    KiB: 1024,
-    MiB: 1024 ** 2,
-    GiB: 1024 ** 3,
-    TiB: 1024 ** 4,
-    PiB: 1024 ** 5,
-  };
-  const m = s.match(/^(\d+(?:\.\d+)?)(B|KB|MB|GB|TB|PB|KiB|MiB|GiB|TiB|PiB)$/);
+  const m = s.match(RE_SIZE);
   if (!m) throw new XunError(`invalid size format: "${s}"`);
-  return Math.floor(parseFloat(m[1]) * units[m[2]]);
+  return Math.floor(parseFloat(m[1]) * SIZE_UNITS[m[2]]);
 }
 
 export function parseDuration(s) {
   if (!s) throw new XunError("empty duration string");
-  const m = s.match(/^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?(?:(\d+(?:\.\d+)?)ms)?$/);
+  const m = s.match(RE_DURATION);
   if (!m || (!m[1] && !m[2] && !m[3] && !m[4] && !m[5])) {
     throw new XunError(`invalid duration format: "${s}"`);
   }
@@ -158,7 +207,7 @@ export function parseDuration(s) {
 }
 
 export function parseVersion(s) {
-  if (!/^\d+(?:\.\d+)*$/.test(s)) throw new XunError(`invalid version format: "${s}"`);
+  if (!RE_VERSION.test(s)) throw new XunError(`invalid version format: "${s}"`);
   return s.split(".").map((n) => parseInt(n, 10));
 }
 
@@ -189,8 +238,6 @@ export function unpack(v) {
 }
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const MAX_BYTES = 1024 * 1024;
-const MAX_DEPTH = 64;
 
 export function decode(source) {
   if (typeof source !== "string") {
@@ -238,7 +285,7 @@ function makeLine(raw, n) {
   if (i % 2 !== 0) {
     throw new XunError(`indent must be a multiple of 2, got ${i} spaces`, n, i + 1, raw);
   }
-  const text = raw.slice(i).replace(/[ \t]+$/, "");
+  const text = raw.slice(i).replace(RE_TRAILING_WS, "");
   const code = stripTrailingComment(text);
   return { raw, indent: i, text, code, n, blank: text.length === 0 };
 }
@@ -273,7 +320,7 @@ class Parser {
       this.i++;
       return true;
     }
-    const m = code.match(/^end\s+(\S+)$/);
+    const m = code.match(RE_END_KEY);
     if (m) {
       const endKey = m[1];
       if (expectedKey !== null && expectedKey !== endKey) {
@@ -451,7 +498,7 @@ class Parser {
   }
 
   parseTagged(raw, parentIndent, lineNo, sourceLine, depth, valueKey = null) {
-    const m = raw.match(/^!([A-Za-z_][A-Za-z0-9_]*)(.*)$/);
+    const m = raw.match(RE_TAG);
     if (!m) throw new XunError("invalid type tag", lineNo, 1, sourceLine);
     const tag = m[1];
     const rest = m[2];
@@ -523,24 +570,20 @@ class Parser {
     const parts = [];
     while (this.peek()) {
       const l = this.peek();
-      const stripped = l.raw.replace(/[ \t]+$/, "");
-      const content = stripped.replace(/^ +/, "");
-      const ind = l.raw.match(/^( *)/)[1].length;
-      const closerText = stripTrailingComment(content);
-      if (!l.blank && ind === parentIndent && closerText === closer) {
-        this.i++;
-        let s = parts.join("\n");
-        if (chomp === "strip") s = s.replace(/\n+$/, "");
-        else if (chomp === "clip" && s.length > 0 && !s.endsWith("\n")) s += "\n";
-        if (tag && tag !== "s") return applyTag(tag, s, lineNo, sourceLine);
-        return s;
-      }
       if (l.blank) {
         parts.push("");
         this.i++;
         continue;
       }
-      if (ind < base && !l.blank) {
+      if (l.indent === parentIndent && l.code === closer) {
+        this.i++;
+        let s = parts.join("\n");
+        if (chomp === "strip") s = s.replace(RE_TRAILING_NL, "");
+        else if (chomp === "clip" && s.length > 0 && !s.endsWith("\n")) s += "\n";
+        if (tag && tag !== "s") return applyTag(tag, s, lineNo, sourceLine);
+        return s;
+      }
+      if (l.indent < base) {
         throw new XunError("multiline body must indent +2, or close at opener indent", l.n, 1, l.raw);
       }
       if (l.raw.includes("\t")) throw new XunError("tab is not allowed in multiline body", l.n, 1, l.raw);
@@ -679,7 +722,7 @@ function parseInlineDict(text, lineNo, sourceLine) {
     } else if (rest.startsWith('"')) {
       value = parseQuotedString(rest, lineNo, sourceLine);
     } else if (rest.startsWith("!")) {
-      const tm = rest.match(/^!([A-Za-z_][A-Za-z0-9_]*)(.*)$/);
+      const tm = rest.match(RE_TAG);
       if (!tm) throw new XunError(`invalid tag in inline object: '${rest}'`, lineNo, 1, sourceLine);
       const tag = tm[1];
       const tail = tm[2];
@@ -707,7 +750,7 @@ function matchMultiline(raw) {
   if (raw === "|") return { tag: null, closer: "|", chomp: "exact" };
   if (raw === "|-") return { tag: null, closer: "|", chomp: "strip" };
   if (raw === "|+") return { tag: null, closer: "|", chomp: "clip" };
-  const m = raw.match(/^\|([A-Za-z_][A-Za-z0-9_]*)([-+]?)$/);
+  const m = raw.match(RE_MULTILINE);
   if (m) {
     const chomp = m[2] === "-" ? "strip" : m[2] === "+" ? "clip" : "exact";
     return { tag: null, closer: m[1], chomp };
@@ -724,9 +767,7 @@ function looksLikeDictEntry(s) {
 
 function glyphOf(v) {
   if (v instanceof Tagged) return v.value;
-  if (v instanceof Uint8Array) {
-    return Array.from(v, (b) => b.toString(16).padStart(2, "0")).join("");
-  }
+  if (v instanceof Uint8Array) return encodeHexLower(v);
   if (typeof v === "boolean") return v ? "true" : "false";
   if (typeof v === "string" || typeof v === "number") return String(v);
   throw new XunError("cannot stringify a collection as scalar glyph");
@@ -740,7 +781,7 @@ function stripUnderscores(s, n, sourceLine) {
   if (s.includes("__") || s.startsWith("_") || s.endsWith("_")) {
     throw new XunError("invalid numeric underscores", n, 1, sourceLine);
   }
-  return s.replace(/_/g, "");
+  return s.replace(RE_UNDERSCORES, "");
 }
 
 function applyTag(tag, glyph, n, sourceLine = "") {
@@ -750,12 +791,12 @@ function applyTag(tag, glyph, n, sourceLine = "") {
   if (tag === "f") return parseF(glyph, n, sourceLine);
   if (tag === "x") {
     const s = stripUnderscores(glyph, n, sourceLine);
-    if (!/^[0-9A-Fa-f]+$/.test(s)) throw new XunError("invalid hex", n, 1, sourceLine);
+    if (!RE_HEX.test(s)) throw new XunError("invalid hex", n, 1, sourceLine);
     return new Tagged("x", glyph);
   }
   if (tag === "xb") {
-    const s = glyph.replace(/_/g, "");
-    if (!/^[0-9A-Fa-f]*$/.test(s) || s.length % 2 !== 0 || s.length === 0) {
+    const s = glyph.replace(RE_UNDERSCORES, "");
+    if (!RE_HEX_OPT.test(s) || s.length % 2 !== 0 || s.length === 0) {
       throw new XunError("hex bytes must be an even number of digits", n, 1, sourceLine);
     }
     const arr = new Uint8Array(s.length / 2);
@@ -765,7 +806,7 @@ function applyTag(tag, glyph, n, sourceLine = "") {
     return arr;
   }
   if (tag === "o") {
-    if (!/^[0-7]+$/.test(glyph)) throw new XunError("invalid octal", n, 1, sourceLine);
+    if (!RE_OCTAL.test(glyph)) throw new XunError("invalid octal", n, 1, sourceLine);
     return new Tagged("o", glyph);
   }
   if (tag === "b") {
@@ -774,33 +815,33 @@ function applyTag(tag, glyph, n, sourceLine = "") {
     throw new XunError("boolean must be true or false", n, 1, sourceLine);
   }
   if (tag === "d") {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(glyph)) throw new XunError("invalid date", n, 1, sourceLine);
+    if (!RE_DATE.test(glyph)) throw new XunError("invalid date", n, 1, sourceLine);
     return new Tagged("d", glyph);
   }
   if (tag === "t") {
-    if (!/^\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(glyph)) throw new XunError("invalid time", n, 1, sourceLine);
+    if (!RE_TIME.test(glyph)) throw new XunError("invalid time", n, 1, sourceLine);
     return new Tagged("t", glyph);
   }
   if (tag === "dt") {
-    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(glyph)) {
+    if (!RE_DATETIME.test(glyph)) {
       throw new XunError("datetime must include a timezone offset", n, 1, sourceLine);
     }
     return new Tagged("dt", glyph);
   }
   if (tag === "tz") {
-    if (glyph !== "Z" && glyph !== "UTC" && !/^[+-]\d{2}:\d{2}$/.test(glyph) && !/^[A-Za-z_]+(\/[A-Za-z0-9_+-]+)+$/.test(glyph)) {
+    if (glyph !== "Z" && glyph !== "UTC" && !RE_TZ_OFFSET.test(glyph) && !RE_TZ_NAME.test(glyph)) {
       throw new XunError("invalid time zone", n, 1, sourceLine);
     }
     return new Tagged("tz", glyph);
   }
   if (tag === "du") {
-    if (!glyph || !/^(\d+d)?(\d+h)?(\d+m)?(\d+(\.\d+)?s)?(\d+(\.\d+)?ms)?$/.test(glyph)) {
+    if (!glyph || !RE_DURATION.test(glyph)) {
       throw new XunError("invalid duration", n, 1, sourceLine);
     }
     return new Tagged("du", glyph);
   }
   if (tag === "sz") {
-    if (!/^\d+(\.\d+)?(B|KB|MB|GB|TB|PB|KiB|MiB|GiB|TiB|PiB)$/.test(glyph)) {
+    if (!RE_SIZE.test(glyph)) {
       throw new XunError("invalid data size", n, 1, sourceLine);
     }
     return new Tagged("sz", glyph);
@@ -810,11 +851,11 @@ function applyTag(tag, glyph, n, sourceLine = "") {
     return new Tagged("unix", glyph);
   }
   if (tag === "ver") {
-    if (!/^\d+(\.\d+)*$/.test(glyph)) throw new XunError("invalid version", n, 1, sourceLine);
+    if (!RE_VERSION.test(glyph)) throw new XunError("invalid version", n, 1, sourceLine);
     return new Tagged("ver", glyph);
   }
   if (tag === "uuid") {
-    if (!/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(glyph)) {
+    if (!RE_UUID.test(glyph)) {
       throw new XunError("invalid uuid", n, 1, sourceLine);
     }
     return new Tagged("uuid", glyph);
@@ -824,7 +865,7 @@ function applyTag(tag, glyph, n, sourceLine = "") {
     return new Tagged("ip", glyph);
   }
   if (tag === "b64") {
-    const s = glyph.replace(/\s+/g, "");
+    const s = glyph.replace(RE_WHITESPACE, "");
     try {
       if (typeof Buffer !== "undefined") {
         return new Uint8Array(Buffer.from(s, "base64"));
@@ -838,7 +879,7 @@ function applyTag(tag, glyph, n, sourceLine = "") {
     }
   }
   if (tag === "c") {
-    const u = glyph.match(/^U\+([0-9A-Fa-f]{4,6})$/);
+    const u = glyph.match(RE_CODEPOINT);
     if (u) {
       const cp = parseInt(u[1], 16);
       if (cp > 0x10ffff) throw new XunError("invalid code point", n, 1, sourceLine);
@@ -852,12 +893,12 @@ function applyTag(tag, glyph, n, sourceLine = "") {
 
 function parseN(g, n, sourceLine) {
   const s = stripUnderscores(g, n, sourceLine);
-  if (/^-?0\d/.test(s)) throw new XunError("leading zeros are not allowed", n, 1, sourceLine);
-  if (/^-?\d+$/.test(s)) {
+  if (RE_LEADING_ZERO.test(s)) throw new XunError("leading zeros are not allowed", n, 1, sourceLine);
+  if (RE_INT.test(s)) {
     const v = Number(s);
     return v;
   }
-  if (/^-?\d+\.\d+([eE][+-]?\d+)?$/.test(s) || /^-?\d+[eE][+-]?\d+$/.test(s)) {
+  if (RE_FLOAT_DOT.test(s) || RE_FLOAT_EXP.test(s)) {
     return Number(s);
   }
   throw new XunError("invalid number", n, 1, sourceLine);
@@ -865,14 +906,14 @@ function parseN(g, n, sourceLine) {
 
 function parseI(g, n, sourceLine) {
   const s = stripUnderscores(g, n, sourceLine);
-  if (!/^-?\d+$/.test(s)) throw new XunError("invalid integer", n, 1, sourceLine);
-  if (/^-?0\d/.test(s)) throw new XunError("leading zeros are not allowed", n, 1, sourceLine);
+  if (!RE_INT.test(s)) throw new XunError("invalid integer", n, 1, sourceLine);
+  if (RE_LEADING_ZERO.test(s)) throw new XunError("leading zeros are not allowed", n, 1, sourceLine);
   return Number(s);
 }
 
 function parseF(g, n, sourceLine) {
   const s = stripUnderscores(g, n, sourceLine);
-  if (!s.includes(".") && !/[eE]/.test(s)) {
+  if (!s.includes(".") && !RE_EXP.test(s)) {
     throw new XunError("float must contain '.' or 'e'", n, 1, sourceLine);
   }
   return Number(s);
@@ -880,9 +921,9 @@ function parseF(g, n, sourceLine) {
 
 function parseUnix(g, n, sourceLine) {
   const s = stripUnderscores(g, n, sourceLine);
-  if (/^-?0\d/.test(s)) throw new XunError("leading zeros are not allowed", n, 1, sourceLine);
-  if (/^-?\d+$/.test(s)) return parseInt(s, 10);
-  if (/^-?\d+\.\d+$/.test(s)) return parseFloat(s);
+  if (RE_LEADING_ZERO.test(s)) throw new XunError("leading zeros are not allowed", n, 1, sourceLine);
+  if (RE_INT.test(s)) return parseInt(s, 10);
+  if (RE_DEC_SIMPLE.test(s)) return parseFloat(s);
   throw new XunError("invalid unix timestamp", n, 1, sourceLine);
 }
 
@@ -890,14 +931,14 @@ function isIPv4(s) {
   const parts = s.split(".");
   if (parts.length !== 4) return false;
   return parts.every((p) => {
-    if (!/^\d+$/.test(p)) return false;
+    if (!RE_DIGITS.test(p)) return false;
     const n = Number(p);
     return n >= 0 && n <= 255 && String(n) === p;
   });
 }
 
 function isIPv6(s) {
-  return s.includes(":") && !s.includes(":::") && /^[0-9a-fA-F:]+$/.test(s);
+  return s.includes(":") && !s.includes(":::") && RE_IPV6.test(s);
 }
 
 // --- Encoder ---
@@ -931,7 +972,7 @@ function encodeDictItems(d, depth, out, seen, path) {
   if (seen.has(d)) throw new XunError(`circular reference detected at path '${path}'`);
   seen.add(d);
   try {
-    const indent = "  ".repeat(depth);
+    const indent = INDENTS[depth];
     for (const [k, v] of Object.entries(d)) {
       const currentPath = `${path}.${k}`;
       const key = validateKey(k, currentPath);
@@ -963,7 +1004,7 @@ function encodeListItems(items, depth, out, seen, path) {
   if (seen.has(items)) throw new XunError(`circular reference detected at path '${path}'`);
   seen.add(items);
   try {
-    const indent = "  ".repeat(depth);
+    const indent = INDENTS[depth];
     for (let idx = 0; idx < items.length; idx++) {
       const v = items[idx];
       const currentPath = `${path}[${idx}]`;
@@ -1005,7 +1046,7 @@ function stripTrailingComment(text) {
       continue;
     }
     if (ch === "#" && (i === 0 || text[i - 1] === " " || text[i - 1] === "\t")) {
-      return text.slice(0, i).replace(/[ \t]+$/, "");
+      return text.slice(0, i).replace(RE_TRAILING_WS, "");
     }
   }
   return text;
@@ -1086,7 +1127,7 @@ function encodeScalarField(indent, key, v, out, path) {
   } else if (typeof v === "string") {
     if (v.includes("\n") || v.includes("\r")) {
       out.push(`${indent}${key}: |`);
-      for (const line of v.split(/\r?\n/)) {
+      for (const line of v.split(RE_LINE_SPLIT)) {
         out.push(`${indent}  ${line}`);
       }
       out.push(`${indent}|`);
@@ -1100,7 +1141,7 @@ function encodeScalarField(indent, key, v, out, path) {
   } else if (typeof v === "number" || typeof v === "bigint") {
     if (typeof v === "number" && !Number.isInteger(v)) {
       let s = String(v);
-      if (!s.includes(".") && !/[eE]/.test(s)) s += ".0";
+      if (!s.includes(".") && !RE_EXP.test(s)) s += ".0";
       out.push(`${indent}${key}: !f ${s}`);
     } else {
       out.push(`${indent}${key}: !i ${v}`);
@@ -1108,12 +1149,11 @@ function encodeScalarField(indent, key, v, out, path) {
   } else if (v instanceof Date) {
     out.push(`${indent}${key}: !dt ${v.toISOString()}`);
   } else if (v instanceof Uint8Array) {
-    const hex = Array.from(v, (b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
-    out.push(`${indent}${key}: !xb ${hex}`);
+    out.push(`${indent}${key}: !xb ${encodeHexUpper(v)}`);
   } else if (v instanceof Tagged) {
     if (v.value.includes("\n") || v.value.includes("\r")) {
       out.push(`${indent}${key}: !${v.tag} |`);
-      for (const line of v.value.split(/\r?\n/)) {
+      for (const line of v.value.split(RE_LINE_SPLIT)) {
         out.push(`${indent}  ${line}`);
       }
       out.push(`${indent}|`);
@@ -1131,7 +1171,7 @@ function encodeScalarListItem(indent, v, out, path) {
   } else if (typeof v === "string") {
     if (v.includes("\n") || v.includes("\r")) {
       out.push(`${indent}- |`);
-      for (const line of v.split(/\r?\n/)) {
+      for (const line of v.split(RE_LINE_SPLIT)) {
         out.push(`${indent}  ${line}`);
       }
       out.push(`${indent}|`);
@@ -1145,7 +1185,7 @@ function encodeScalarListItem(indent, v, out, path) {
   } else if (typeof v === "number" || typeof v === "bigint") {
     if (typeof v === "number" && !Number.isInteger(v)) {
       let s = String(v);
-      if (!s.includes(".") && !/[eE]/.test(s)) s += ".0";
+      if (!s.includes(".") && !RE_EXP.test(s)) s += ".0";
       out.push(`${indent}- !f ${s}`);
     } else {
       out.push(`${indent}- !i ${v}`);
@@ -1153,12 +1193,11 @@ function encodeScalarListItem(indent, v, out, path) {
   } else if (v instanceof Date) {
     out.push(`${indent}- !dt ${v.toISOString()}`);
   } else if (v instanceof Uint8Array) {
-    const hex = Array.from(v, (b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
-    out.push(`${indent}- !xb ${hex}`);
+    out.push(`${indent}- !xb ${encodeHexUpper(v)}`);
   } else if (v instanceof Tagged) {
     if (v.value.includes("\n") || v.value.includes("\r")) {
       out.push(`${indent}- !${v.tag} |`);
-      for (const line of v.value.split(/\r?\n/)) {
+      for (const line of v.value.split(RE_LINE_SPLIT)) {
         out.push(`${indent}  ${line}`);
       }
       out.push(`${indent}|`);

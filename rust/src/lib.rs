@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tagged {
     pub tag: String,
@@ -318,14 +320,17 @@ pub fn parse_time(s: &str) -> Result<Time, Error> {
         Some((b, f)) => (b, f),
         None => (s, ""),
     };
-    let parts: Vec<&str> = base.split(':').collect();
-    if parts.len() != 2 && parts.len() != 3 {
+    let mut parts = base.split(':');
+    let h_str = parts.next().ok_or_else(|| err(0, format!("invalid time: {s}")))?;
+    let m_str = parts.next().ok_or_else(|| err(0, format!("invalid time: {s}")))?;
+    let s_opt = parts.next();
+    if parts.next().is_some() {
         return Err(err(0, format!("invalid time: {s}")));
     }
-    let hour = parse_fixed_digits(parts[0]).ok_or_else(|| err(0, format!("invalid time: {s}")))?;
-    let minute = parse_fixed_digits(parts[1]).ok_or_else(|| err(0, format!("invalid time: {s}")))?;
-    let second = if parts.len() == 3 {
-        parse_fixed_digits(parts[2]).ok_or_else(|| err(0, format!("invalid time: {s}")))?
+    let hour = parse_fixed_digits(h_str).ok_or_else(|| err(0, format!("invalid time: {s}")))?;
+    let minute = parse_fixed_digits(m_str).ok_or_else(|| err(0, format!("invalid time: {s}")))?;
+    let second = if let Some(s_str) = s_opt {
+        parse_fixed_digits(s_str).ok_or_else(|| err(0, format!("invalid time: {s}")))?
     } else {
         0
     };
@@ -335,14 +340,16 @@ pub fn parse_time(s: &str) -> Result<Time, Error> {
     let nanos = if frac.is_empty() {
         0
     } else {
-        let mut frac = frac.to_string();
-        if frac.len() > 9 {
-            frac.truncate(9);
+        if !frac.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(err(0, format!("invalid time: {s}")));
         }
-        while frac.len() < 9 {
-            frac.push('0');
+        let mut val = 0u32;
+        let bytes = frac.as_bytes();
+        for i in 0..9 {
+            let d = if i < bytes.len() { (bytes[i] - b'0') as u32 } else { 0 };
+            val = val * 10 + d;
         }
-        frac.parse::<u32>().map_err(|_| err(0, format!("invalid time: {s}")))?
+        val
     };
     Ok(Time { hour, minute, second, nanos })
 }
@@ -507,15 +514,15 @@ fn err(line: usize, msg: impl Into<String>) -> Error {
     }
 }
 
-struct Line {
-    raw: String,
+struct Line<'a> {
+    raw: &'a str,
     indent: usize,
-    code: String,
+    code: &'a str,
     n: usize,
     blank: bool,
 }
 
-fn strip_trailing_comment(text: &str) -> String {
+fn strip_trailing_comment(text: &str) -> &str {
     let bytes = text.as_bytes();
     let mut in_quote = false;
     let mut i = 0;
@@ -538,11 +545,11 @@ fn strip_trailing_comment(text: &str) -> String {
             continue;
         }
         if ch == b'#' && (i == 0 || bytes[i - 1] == b' ' || bytes[i - 1] == b'\t') {
-            return text[..i].trim_end_matches([' ', '\t']).to_string();
+            return text[..i].trim_end_matches([' ', '\t']);
         }
         i += 1;
     }
-    text.to_string()
+    text
 }
 
 pub fn decode(source: &str) -> Result<Value, Error> {
@@ -569,11 +576,11 @@ pub fn parse(source: &str) -> Result<Value, Error> {
     .parse_document()
 }
 
-fn split_lines(source: &str) -> Result<Vec<Line>, Error> {
+fn split_lines(source: &str) -> Result<Vec<Line<'_>>, Error> {
     if source.is_empty() {
         return Ok(vec![]);
     }
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity((source.len() / 24).max(16));
     let mut n = 1usize;
     let mut start = 0usize;
     let bytes = source.as_bytes();
@@ -597,7 +604,7 @@ fn split_lines(source: &str) -> Result<Vec<Line>, Error> {
     Ok(out)
 }
 
-fn make_line(raw: &str, n: usize) -> Result<Line, Error> {
+fn make_line(raw: &str, n: usize) -> Result<Line<'_>, Error> {
     let mut i = 0usize;
     let b = raw.as_bytes();
     while i < b.len() && b[i] == b' ' {
@@ -609,10 +616,10 @@ fn make_line(raw: &str, n: usize) -> Result<Line, Error> {
     if i % 2 != 0 {
         return Err(err(n, "indent must be a multiple of 2"));
     }
-    let text = raw[i..].trim_end_matches([' ', '\t']).to_string();
-    let code = strip_trailing_comment(&text);
+    let text = raw[i..].trim_end_matches([' ', '\t']);
+    let code = strip_trailing_comment(text);
     Ok(Line {
-        raw: raw.to_string(),
+        raw,
         indent: i,
         blank: text.is_empty(),
         code,
@@ -620,16 +627,16 @@ fn make_line(raw: &str, n: usize) -> Result<Line, Error> {
     })
 }
 
-struct Parser {
-    lines: Vec<Line>,
+struct Parser<'a> {
+    lines: Vec<Line<'a>>,
     i: usize,
     // RFC-0001: stack of (indent, expected_key) used to validate 'end' / 'end <key>'.
     // expected_key is None for the root block or when the value has no name.
     open_blocks: Vec<(usize, Option<String>)>,
 }
 
-impl Parser {
-    fn peek(&self) -> Option<&Line> {
+impl<'a> Parser<'a> {
+    fn peek(&self) -> Option<&Line<'a>> {
         self.lines.get(self.i)
     }
 
@@ -704,7 +711,8 @@ impl Parser {
             let n = self.peek().map(|l| l.n).unwrap_or(0);
             return Err(err(n, "nesting exceeds 64"));
         }
-        let mut obj = Vec::new();
+        let mut obj: Vec<(String, Value)> = Vec::new();
+        let mut seen: Option<HashSet<String>> = None;
         while self.peek().is_some() {
             self.skip_noise();
             let Some(l) = self.peek() else {
@@ -726,14 +734,28 @@ impl Parser {
             if self.is_list_item(l) {
                 return Err(err(l.n, "cannot mix list items into a dictionary"));
             }
-            let code = l.code.clone();
+            let code = l.code;
             let n = l.n;
-            let (key, rest) = split_key(&code, n)?;
-            if obj.iter().any(|(k, _): &(String, Value)| k == &key) {
+            let (key, rest) = split_key(code, n)?;
+            let is_dup = match seen.as_ref() {
+                Some(set) => set.contains(&key),
+                None => obj.iter().any(|(k, _)| k == &key),
+            };
+            if is_dup {
                 return Err(err(n, format!("duplicate key '{key}'")));
             }
             self.i += 1;
-            let val = self.parse_value(&rest, indent, n, depth + 1, Some(&key))?;
+            let val = self.parse_value(rest, indent, n, depth + 1, Some(&key))?;
+            if let Some(set) = seen.as_mut() {
+                set.insert(key.clone());
+            } else if obj.len() == 15 {
+                let mut set = HashSet::with_capacity(32);
+                for (existing, _) in &obj {
+                    set.insert(existing.clone());
+                }
+                set.insert(key.clone());
+                seen = Some(set);
+            }
             obj.push((key, val));
         }
         let _ = dict_key; // accepted for API symmetry; end validation is the caller's job
@@ -767,7 +789,7 @@ impl Parser {
             if !self.is_list_item(l) {
                 return Err(err(l.n, "cannot mix dictionary keys into a list"));
             }
-            let code = l.code.clone();
+            let code = l.code;
             let n = l.n;
             let rest: &str = if code == "-" { "" } else { &code[2..] };
             self.i += 1;
@@ -805,7 +827,8 @@ impl Parser {
         }
         let mut obj: Vec<(String, Value)> = Vec::new();
         let (key, rest) = split_key(first, line_no)?;
-        obj.push((key.clone(), self.parse_value(&rest, key_indent, line_no, depth + 1, Some(&key))?));
+        let val0 = self.parse_value(rest, key_indent, line_no, depth + 1, Some(&key))?;
+        obj.push((key, val0));
         while self.peek().is_some() {
             self.skip_noise();
             let Some(l) = self.peek() else {
@@ -823,26 +846,25 @@ impl Parser {
             if self.is_list_item(l) {
                 break;
             }
-            let code = l.code.clone();
+            let code = l.code;
             let n = l.n;
-            let (key, rest) = split_key(&code, n)?;
+            let (key, rest) = split_key(code, n)?;
             if obj.iter().any(|(k, _): &(String, Value)| k == &key) {
                 return Err(err(n, format!("duplicate key '{key}'")));
             }
             self.i += 1;
-            let val = self.parse_value(&rest, key_indent, n, depth + 1, Some(&key))?;
+            let val = self.parse_value(rest, key_indent, n, depth + 1, Some(&key))?;
             obj.push((key, val));
         }
         Ok(Value::Dict(obj))
     }
 
-    fn is_list_item(&self, l: &Line) -> bool {
+    fn is_list_item(&self, l: &Line<'a>) -> bool {
         l.code == "-" || l.code.starts_with("- ")
     }
 
     fn parse_value(&mut self, raw: &str, parent_indent: usize, line_no: usize, depth: usize, value_key: Option<&str>) -> Result<Value, Error> {
         let raw = strip_trailing_comment(raw);
-        let raw = raw.as_str();
         if raw == "[]" {
             return Ok(Value::List(vec![]));
         }
@@ -850,7 +872,7 @@ impl Parser {
             return Ok(Value::Dict(vec![]));
         }
         if let Some((closer, chomp)) = match_multiline(raw) {
-            return self.read_multiline(parent_indent, None, &closer, chomp, line_no);
+            return self.read_multiline(parent_indent, None, closer, chomp, line_no);
         }
         if raw.starts_with('!') {
             return self.parse_tagged(raw, parent_indent, line_no, depth, value_key);
@@ -860,7 +882,7 @@ impl Parser {
             let inner = &raw[1..raw.len() - 1];
             let pieces = split_top_level_commas(inner);
             if pieces.iter().any(|p| p.trim_start().starts_with('{')) {
-                let mut out = Vec::new();
+                let mut out = Vec::with_capacity(pieces.len());
                 for piece in &pieces {
                     let t = piece.trim();
                     if t.starts_with('{') {
@@ -875,7 +897,7 @@ impl Parser {
         if raw.is_empty() {
             // RFC-0001: nested block — header at parent_indent, named value_key.
             let ek_owned = value_key.map(|s| s.to_string());
-            self.open_blocks.push((parent_indent, ek_owned.clone()));
+            self.open_blocks.push((parent_indent, ek_owned));
             let result = self.parse_empty_or_nested(parent_indent, line_no, depth, None, value_key);
             self.open_blocks.pop();
             if result.is_ok() {
@@ -903,8 +925,8 @@ impl Parser {
             if inner.is_empty() {
                 // RFC-0001: track tagged block for 'end' validation
                 let ek_owned = value_key.map(|s| s.to_string());
-                self.open_blocks.push((parent_indent, ek_owned.clone()));
-                let result = self.parse_empty_or_nested(parent_indent, line_no, depth, Some(&tag), value_key);
+                self.open_blocks.push((parent_indent, ek_owned));
+                let result = self.parse_empty_or_nested(parent_indent, line_no, depth, Some(tag), value_key);
                 self.open_blocks.pop();
                 if result.is_ok() {
                     self.skip_noise();
@@ -916,20 +938,20 @@ impl Parser {
             // RFC-0002: detect inline object elements {key: val, ...} within compact arrays.
             let pieces = split_top_level_commas(inner);
             if pieces.iter().any(|p| p.trim_start().starts_with('{')) {
-                let mut out = Vec::new();
+                let mut out = Vec::with_capacity(pieces.len());
                 for piece in &pieces {
                     let t = piece.trim();
                     if t.starts_with('{') {
                         out.push(parse_inline_dict(t, line_no)?);
                     } else {
-                        out.push(apply_tag(&tag, t, line_no)?);
+                        out.push(apply_tag(tag, t, line_no)?);
                     }
                 }
                 return Ok(Value::List(out));
             }
             let mut out = Vec::new();
-            for g in split_compact(inner) {
-                out.push(apply_tag(&tag, g, line_no)?);
+            for g in inner.split(',') {
+                out.push(apply_tag(tag, g.trim(), line_no)?);
             }
             return Ok(Value::List(out));
         }
@@ -940,7 +962,7 @@ impl Parser {
             return Err(err(line_no, "expected space after type tag"));
         };
         if let Some((closer, chomp)) = match_multiline(body) {
-            let text_val = self.read_multiline(parent_indent, None, &closer, chomp, line_no)?;
+            let text_val = self.read_multiline(parent_indent, None, closer, chomp, line_no)?;
             let text = match text_val {
                 Value::String(s) => s,
                 _ => unreachable!(),
@@ -948,12 +970,12 @@ impl Parser {
             if tag == "s" {
                 return Ok(Value::String(text));
             }
-            return apply_tag(&tag, &text, line_no);
+            return apply_tag(tag, &text, line_no);
         }
         if tag == "s" {
             return Ok(Value::String(parse_string_body(body, line_no)?));
         }
-        apply_tag(&tag, body, line_no)
+        apply_tag(tag, body, line_no)
     }
 
     fn parse_empty_or_nested(&mut self, parent_indent: usize, _line_no: usize, depth: usize, item_tag: Option<&str>, value_key: Option<&str>) -> Result<Value, Error> {
@@ -994,15 +1016,23 @@ impl Parser {
         line_no: usize,
     ) -> Result<Value, Error> {
         let base = parent_indent + 2;
-        let mut parts: Vec<String> = Vec::new();
+        let mut parts: Vec<&'a str> = Vec::new();
+        let mut total_bytes = 0usize;
         while let Some(l) = self.peek() {
-            let stripped = l.raw.trim_end_matches([' ', '\t']);
-            let content = stripped.trim_start_matches(' ');
-            let ind = l.raw.len() - l.raw.trim_start_matches(' ').len();
-            let closer_text = strip_trailing_comment(content);
-            if !l.blank && ind == parent_indent && closer_text == closer {
+            if l.blank {
+                parts.push("");
                 self.i += 1;
-                let mut s = parts.join("\n");
+                continue;
+            }
+            if l.indent == parent_indent && l.code == closer {
+                self.i += 1;
+                let mut s = String::with_capacity(total_bytes + parts.len() + 1);
+                for (idx, part) in parts.iter().enumerate() {
+                    if idx > 0 {
+                        s.push('\n');
+                    }
+                    s.push_str(part);
+                }
                 match chomp {
                     Chomp::Strip => {
                         while s.ends_with('\n') {
@@ -1023,18 +1053,15 @@ impl Parser {
                 }
                 return Ok(Value::String(s));
             }
-            if l.blank {
-                parts.push(String::new());
-                self.i += 1;
-                continue;
-            }
-            if ind < base && !l.blank {
+            if l.indent < base {
                 return Err(err(l.n, "multiline body must indent +2, or close at opener indent"));
             }
             if l.raw.contains('\t') {
                 return Err(err(l.n, "tab is not allowed"));
             }
-            parts.push(l.raw[base..].to_string());
+            let slice = &l.raw[base..];
+            total_bytes += slice.len();
+            parts.push(slice);
             self.i += 1;
         }
         Err(err(line_no, "unclosed multiline block"))
@@ -1072,15 +1099,15 @@ fn parse_quoted_prefix(raw: &str, line_no: usize) -> Result<(String, usize), Err
     Err(err(line_no, "unclosed quoted string"))
 }
 
-fn split_key(text: &str, n: usize) -> Result<(String, String), Error> {
+fn split_key<'a>(text: &'a str, n: usize) -> Result<(String, &'a str), Error> {
     if text.starts_with('"') {
         let (key, end) = parse_quoted_prefix(text, n)?;
         let after = &text[end..];
         if after == ":" {
-            return Ok((key, String::new()));
+            return Ok((key, ""));
         }
         if let Some(rest) = after.strip_prefix(": ") {
-            return Ok((key, rest.to_string()));
+            return Ok((key, rest));
         }
         return Err(err(n, "expected ': ' or trailing ':' after quoted key"));
     }
@@ -1090,7 +1117,7 @@ fn split_key(text: &str, n: usize) -> Result<(String, String), Error> {
             if key.ends_with(':') {
                 return Err(err(n, format!("key must not end with ':': '{key}'")));
             }
-            return Ok((key.to_string(), text[idx + 2..].to_string()));
+            return Ok((key.to_string(), &text[idx + 2..]));
         }
     }
     if text.ends_with(':') && text.chars().count() > 1 {
@@ -1098,34 +1125,34 @@ fn split_key(text: &str, n: usize) -> Result<(String, String), Error> {
         if key.ends_with(':') {
             return Err(err(n, format!("key must not end with ':': '{key}'")));
         }
-        return Ok((key.to_string(), String::new()));
+        return Ok((key.to_string(), ""));
     }
     Err(err(n, "expected ': ' or trailing ':'"))
 }
 
-fn match_multiline(raw: &str) -> Option<(String, Chomp)> {
+fn match_multiline(raw: &str) -> Option<(&str, Chomp)> {
     if raw == "|" {
-        return Some(("|".to_string(), Chomp::Exact));
+        return Some(("|", Chomp::Exact));
     }
     if raw == "|-" {
-        return Some(("|".to_string(), Chomp::Strip));
+        return Some(("|", Chomp::Strip));
     }
     if raw == "|+" {
-        return Some(("|".to_string(), Chomp::Clip));
+        return Some(("|", Chomp::Clip));
     }
     let rest = raw.strip_prefix('|')?;
     if let Some(stripped) = rest.strip_suffix('-') {
         if is_ident(stripped) {
-            return Some((stripped.to_string(), Chomp::Strip));
+            return Some((stripped, Chomp::Strip));
         }
     }
     if let Some(stripped) = rest.strip_suffix('+') {
         if is_ident(stripped) {
-            return Some((stripped.to_string(), Chomp::Clip));
+            return Some((stripped, Chomp::Clip));
         }
     }
     if is_ident(rest) {
-        return Some((rest.to_string(), Chomp::Exact));
+        return Some((rest, Chomp::Exact));
     }
     None
 }
@@ -1142,17 +1169,19 @@ fn looks_like_dict_entry(s: &str) -> bool {
 }
 
 fn is_ident(s: &str) -> bool {
-    let mut chars = s.chars();
-    match chars.next() {
-        Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
-        _ => return false,
-    }
-    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    let b = s.as_bytes();
+    !b.is_empty()
+        && (b[0].is_ascii_alphabetic() || b[0] == b'_')
+        && b[1..].iter().all(|&c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
-fn parse_tag_head(raw: &str) -> Option<(String, String)> {
+fn parse_tag_head(raw: &str) -> Option<(&str, &str)> {
     let s = raw.strip_prefix('!')?;
-    let end = s.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(s.len());
+    let bytes = s.as_bytes();
+    let mut end = 0;
+    while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
+        end += 1;
+    }
     if end == 0 {
         return None;
     }
@@ -1160,16 +1189,12 @@ fn parse_tag_head(raw: &str) -> Option<(String, String)> {
     if !is_ident(tag) {
         return None;
     }
-    Some((tag.to_string(), s[end..].to_string()))
-}
-
-fn split_compact(inner: &str) -> Vec<&str> {
-    inner.split(',').map(|s| s.trim()).collect()
+    Some((tag, &s[end..]))
 }
 
 // RFC-0002: split a string by top-level commas, respecting brace, bracket and quote nesting.
-fn split_top_level_commas(inner: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+fn split_top_level_commas(inner: &str) -> Vec<&str> {
+    let mut out: Vec<&str> = Vec::new();
     let mut start = 0usize;
     let mut brace = 0i32;
     let mut bracket = 0i32;
@@ -1211,7 +1236,7 @@ fn split_top_level_commas(inner: &str) -> Vec<String> {
                 }
             }
             b',' if brace == 0 && bracket == 0 => {
-                out.push(inner[start..i].to_string());
+                out.push(&inner[start..i]);
                 start = i + 1;
             }
             _ => {}
@@ -1220,7 +1245,7 @@ fn split_top_level_commas(inner: &str) -> Vec<String> {
     }
     let last = &inner[start..];
     if !last.trim().is_empty() {
-        out.push(last.to_string());
+        out.push(last);
     }
     out
 }
@@ -1236,7 +1261,7 @@ fn parse_inline_dict(text: &str, line_no: usize) -> Result<Value, Error> {
         return Ok(Value::Dict(Vec::new()));
     }
     let pieces = split_top_level_commas(inner);
-    let mut obj: Vec<(String, Value)> = Vec::new();
+    let mut obj: Vec<(String, Value)> = Vec::with_capacity(pieces.len());
     for piece in &pieces {
         let t = piece.trim();
         if t.is_empty() {
@@ -1314,7 +1339,7 @@ fn parse_inline_dict(text: &str, line_no: usize) -> Result<Value, Error> {
                 return Err(err(line_no, format!("missing value for !{tag}")));
             }
             if let Some(stripped) = tail.strip_prefix(' ') {
-                apply_tag(&tag, stripped, line_no)?
+                apply_tag(tag, stripped, line_no)?
             } else if let Some(arr) = tail.strip_prefix('[') {
                 let Some(arr) = arr.strip_suffix(']') else {
                     return Err(err(line_no, "unclosed compact array in inline object"));
@@ -1323,8 +1348,8 @@ fn parse_inline_dict(text: &str, line_no: usize) -> Result<Value, Error> {
                     Value::List(Vec::new())
                 } else {
                     let mut out = Vec::new();
-                    for g in split_compact(arr) {
-                        out.push(apply_tag(&tag, g, line_no)?);
+                    for g in arr.split(',') {
+                        out.push(apply_tag(tag, g.trim(), line_no)?);
                     }
                     Value::List(out)
                 }
@@ -1351,19 +1376,30 @@ fn glyph_of(v: &Value) -> Result<String, Error> {
     }
 }
 
-fn strip_underscores(s: &str, n: usize) -> Result<String, Error> {
+fn strip_underscores<'a>(s: &'a str, n: usize) -> Result<std::borrow::Cow<'a, str>, Error> {
     if s.contains("__") || s.starts_with('_') || s.ends_with('_') {
         return Err(err(n, "invalid numeric underscores"));
     }
-    Ok(s.replace('_', ""))
+    if !s.contains('_') {
+        return Ok(std::borrow::Cow::Borrowed(s));
+    }
+    Ok(std::borrow::Cow::Owned(s.replace('_', "")))
+}
+
+fn push_hex(out: &mut String, bytes: &[u8], upper: bool) {
+    const LOWER: &[u8; 16] = b"0123456789abcdef";
+    const UPPER: &[u8; 16] = b"0123456789ABCDEF";
+    let table = if upper { UPPER } else { LOWER };
+    out.reserve(bytes.len() * 2);
+    for &b in bytes {
+        out.push(table[(b >> 4) as usize] as char);
+        out.push(table[(b & 0x0f) as usize] as char);
+    }
 }
 
 fn hex_encode(bytes: &[u8]) -> String {
     let mut s = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        use std::fmt::Write;
-        write!(&mut s, "{:02x}", b).unwrap();
-    }
+    push_hex(&mut s, bytes, false);
     s
 }
 
@@ -1583,37 +1619,30 @@ fn has_leading_zero(s: &str) -> bool {
 }
 
 fn is_date(s: &str) -> bool {
-    let parts: Vec<&str> = s.split('-').collect();
-    parts.len() == 3
-        && parts[0].len() == 4
-        && parts[0].chars().all(|c| c.is_ascii_digit())
-        && parts[1].len() == 2
-        && parts[1].chars().all(|c| c.is_ascii_digit())
-        && parts[2].len() == 2
-        && parts[2].chars().all(|c| c.is_ascii_digit())
+    let b = s.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b[..4].iter().all(|c| c.is_ascii_digit())
+        && b[5..7].iter().all(|c| c.is_ascii_digit())
+        && b[8..10].iter().all(|c| c.is_ascii_digit())
 }
 
 fn is_time(s: &str) -> bool {
-    let parts: Vec<&str> = s.split(':').collect();
-    if parts.len() < 2 || parts.len() > 3 {
+    let b = s.as_bytes();
+    if b.len() < 5 || b[2] != b':' || !b[0].is_ascii_digit() || !b[1].is_ascii_digit() || !b[3].is_ascii_digit() || !b[4].is_ascii_digit() {
         return false;
     }
-    if parts[0].len() != 2 || !parts[0].chars().all(|c| c.is_ascii_digit()) {
+    if b.len() == 5 {
+        return true;
+    }
+    if b.len() < 8 || b[5] != b':' || !b[6].is_ascii_digit() || !b[7].is_ascii_digit() {
         return false;
     }
-    if parts[1].len() != 2 || !parts[1].chars().all(|c| c.is_ascii_digit()) {
-        return false;
+    if b.len() == 8 {
+        return true;
     }
-    if parts.len() == 3 {
-        let sec_parts: Vec<&str> = parts[2].split('.').collect();
-        if sec_parts[0].len() != 2 || !sec_parts[0].chars().all(|c| c.is_ascii_digit()) {
-            return false;
-        }
-        if sec_parts.len() == 2 && !sec_parts[1].chars().all(|c| c.is_ascii_digit()) {
-            return false;
-        }
-    }
-    true
+    b[8] == b'.' && b[9..].iter().all(|c| c.is_ascii_digit())
 }
 
 fn is_datetime(s: &str) -> bool {
@@ -1635,24 +1664,44 @@ fn is_datetime(s: &str) -> bool {
 }
 
 fn is_tz_offset(s: &str) -> bool {
-    let rest = s.strip_prefix('+').or_else(|| s.strip_prefix('-'));
-    let Some(r) = rest else { return false };
-    let parts: Vec<&str> = r.split(':').collect();
-    parts.len() == 2
-        && parts[0].len() == 2
-        && parts[0].chars().all(|c| c.is_ascii_digit())
-        && parts[1].len() == 2
-        && parts[1].chars().all(|c| c.is_ascii_digit())
+    let b = s.as_bytes();
+    b.len() == 6
+        && (b[0] == b'+' || b[0] == b'-')
+        && b[3] == b':'
+        && b[1].is_ascii_digit()
+        && b[2].is_ascii_digit()
+        && b[4].is_ascii_digit()
+        && b[5].is_ascii_digit()
 }
 
 fn is_tz_name(s: &str) -> bool {
-    let parts: Vec<&str> = s.split('/').collect();
-    parts.len() >= 2
-        && parts.iter().all(|p| {
-            !p.is_empty()
-                && p.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '+' || c == '-')
-        })
+    let mut count = 0usize;
+    for part in s.split('/') {
+        if part.is_empty()
+            || !part
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'+' || c == b'-')
+        {
+            return false;
+        }
+        count += 1;
+    }
+    count >= 2
+}
+
+fn is_decimal_str(num: &str) -> bool {
+    if num.is_empty() {
+        return false;
+    }
+    match num.split_once('.') {
+        Some((int_part, frac_part)) => {
+            !int_part.is_empty()
+                && !frac_part.is_empty()
+                && int_part.bytes().all(|c| c.is_ascii_digit())
+                && frac_part.bytes().all(|c| c.is_ascii_digit())
+        }
+        None => num.bytes().all(|c| c.is_ascii_digit()),
+    }
 }
 
 fn is_duration(s: &str) -> bool {
@@ -1670,79 +1719,61 @@ fn is_duration(s: &str) -> bool {
                 continue;
             }
             let num = &rest[..idx];
-            if num.is_empty() || !num.chars().all(|c| c.is_ascii_digit()) {
+            if num.is_empty() || !num.bytes().all(|c| c.is_ascii_digit()) {
                 return false;
             }
             rest = &rest[idx + 1..];
         }
     }
-    let is_decimal = |num: &str| -> bool {
-        if num.is_empty() {
-            return false;
-        }
-        let parts: Vec<&str> = num.split('.').collect();
-        if parts.len() > 2 || parts[0].is_empty() || !parts[0].chars().all(|c| c.is_ascii_digit()) {
-            return false;
-        }
-        if parts.len() == 2 && (parts[1].is_empty() || !parts[1].chars().all(|c| c.is_ascii_digit())) {
-            return false;
-        }
-        true
-    };
     if let Some(before_ms) = rest.strip_suffix("ms") {
         if let Some(s_idx) = before_ms.find('s') {
             let sec_num = &before_ms[..s_idx];
             let ms_num = &before_ms[s_idx + 1..];
-            return is_decimal(sec_num) && is_decimal(ms_num);
+            return is_decimal_str(sec_num) && is_decimal_str(ms_num);
         }
-        return is_decimal(before_ms);
+        return is_decimal_str(before_ms);
     }
     if !rest.is_empty() {
         let Some(num) = rest.strip_suffix('s') else {
             return false;
         };
-        return is_decimal(num);
+        return is_decimal_str(num);
     }
     true
 }
 
 fn is_data_size(s: &str) -> bool {
-    let units = ["PiB", "TiB", "GiB", "MiB", "KiB", "PB", "TB", "GB", "MB", "KB", "B"];
-    for u in units {
+    const UNITS: [&str; 11] = ["PiB", "TiB", "GiB", "MiB", "KiB", "PB", "TB", "GB", "MB", "KB", "B"];
+    for u in UNITS {
         if let Some(num) = s.strip_suffix(u) {
             if num.is_empty() {
                 return false;
             }
-            let parts: Vec<&str> = num.split('.').collect();
-            if parts.len() > 2 {
-                return false;
-            }
-            if !parts[0].chars().all(|c| c.is_ascii_digit()) {
-                return false;
-            }
-            if parts.len() == 2 && !parts[1].chars().all(|c| c.is_ascii_digit()) {
-                return false;
-            }
-            return true;
+            return match num.split_once('.') {
+                Some((a, b)) => a.bytes().all(|c| c.is_ascii_digit()) && b.bytes().all(|c| c.is_ascii_digit()),
+                None => num.bytes().all(|c| c.is_ascii_digit()),
+            };
         }
     }
     false
 }
 
 fn is_version(s: &str) -> bool {
-    let parts: Vec<&str> = s.split('.').collect();
-    !parts.is_empty() && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+    !s.is_empty() && s.split('.').all(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()))
 }
 
 fn is_uuid(s: &str) -> bool {
-    let parts: Vec<&str> = s.split('-').collect();
-    parts.len() == 5
-        && parts[0].len() == 8
-        && parts[1].len() == 4
-        && parts[2].len() == 4
-        && parts[3].len() == 4
-        && parts[4].len() == 12
-        && parts.iter().all(|p| p.chars().all(|c| c.is_ascii_hexdigit()))
+    let b = s.as_bytes();
+    b.len() == 36
+        && b[8] == b'-'
+        && b[13] == b'-'
+        && b[18] == b'-'
+        && b[23] == b'-'
+        && b[..8].iter().all(|c| c.is_ascii_hexdigit())
+        && b[9..13].iter().all(|c| c.is_ascii_hexdigit())
+        && b[14..18].iter().all(|c| c.is_ascii_hexdigit())
+        && b[19..23].iter().all(|c| c.is_ascii_hexdigit())
+        && b[24..36].iter().all(|c| c.is_ascii_hexdigit())
 }
 
 fn base64_decode(input: &str) -> Result<Vec<u8>, ()> {
@@ -1793,9 +1824,9 @@ pub fn encode(value: &Value) -> Result<String, Error> {
             if pairs.is_empty() {
                 return Ok(String::new());
             }
-            let mut lines = Vec::new();
-            encode_dict(pairs, 0, &mut lines)?;
-            Ok(lines.join("\n") + "\n")
+            let mut out = String::with_capacity((pairs.len() * 32).max(256));
+            encode_dict(pairs, 0, &mut out)?;
+            Ok(out)
         }
         _ => Err(err(0, "root must be a dictionary")),
     }
@@ -1803,6 +1834,16 @@ pub fn encode(value: &Value) -> Result<String, Error> {
 
 pub fn to_string(value: &Value) -> Result<String, Error> {
     encode(value)
+}
+
+fn write_indent(out: &mut String, depth: usize) {
+    const SPACES: &str = "                                                                                                                                ";
+    let mut need = depth * 2;
+    while need > 0 {
+        let chunk = need.min(SPACES.len());
+        out.push_str(&SPACES[..chunk]);
+        need -= chunk;
+    }
 }
 
 fn validate_key(k: &str) -> Result<(), Error> {
@@ -1947,25 +1988,32 @@ fn needs_quoted_glyph(s: &str) -> bool {
         || s.starts_with('|')
 }
 
-fn quote_glyph(s: &str) -> String {
-    let mut out = String::from('"');
-    for ch in s.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            _ => out.push(ch),
+fn push_quoted_glyph(out: &mut String, s: &str) {
+    out.push('"');
+    let mut start = 0usize;
+    for (idx, ch) in s.char_indices() {
+        if ch == '\\' || ch == '"' {
+            if idx > start {
+                out.push_str(&s[start..idx]);
+            }
+            out.push_str(if ch == '\\' { "\\\\" } else { "\\\"" });
+            start = idx + 1;
         }
     }
+    if start < s.len() {
+        out.push_str(&s[start..]);
+    }
     out.push('"');
-    out
 }
 
-fn encode_string_glyph(s: &str) -> String {
-    let body = if needs_quoted_glyph(s) { quote_glyph(s) } else { s.to_string() };
+fn push_encoded_string_glyph(out: &mut String, s: &str) {
     if needs_string_tag(s) {
-        format!("!s {body}")
+        out.push_str("!s ");
+    }
+    if needs_quoted_glyph(s) {
+        push_quoted_glyph(out, s);
     } else {
-        body
+        out.push_str(s);
     }
 }
 
@@ -1977,139 +2025,111 @@ fn parse_string_body(body: &str, line_no: usize) -> Result<String, Error> {
     }
 }
 
-fn encode_dict(pairs: &[(String, Value)], depth: usize, lines: &mut Vec<String>) -> Result<(), Error> {
-    if depth > 64 {
-        return Err(err(0, "nesting depth exceeds limit"));
+fn encode_multiline_body(out: &mut String, depth: usize, s: &str) {
+    for line in s.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        write_indent(out, depth + 1);
+        out.push_str(line);
+        out.push('\n');
     }
-    let indent = "  ".repeat(depth);
-    for (k, v) in pairs {
-        validate_key(k)?;
-        match v {
-            Value::Dict(sub) => {
-                if sub.is_empty() {
-                    lines.push(format!("{indent}{k}: {{}}"));
-                } else {
-                    lines.push(format!("{indent}{k}:"));
-                    encode_dict(sub, depth + 1, lines)?;
-                }
+    write_indent(out, depth);
+    out.push_str("|\n");
+}
+
+fn encode_entry(out: &mut String, depth: usize, key: Option<&str>, v: &Value) -> Result<(), Error> {
+    use std::fmt::Write;
+    write_indent(out, depth);
+    match key {
+        Some(k) => {
+            validate_key(k)?;
+            out.push_str(k);
+            out.push(':');
+        }
+        None => out.push('-'),
+    }
+    match v {
+        Value::Dict(sub) => {
+            if sub.is_empty() {
+                out.push_str(" {}\n");
+            } else {
+                out.push('\n');
+                encode_dict(sub, depth + 1, out)?;
             }
-            Value::List(sub) => {
-                if sub.is_empty() {
-                    lines.push(format!("{indent}{k}: []"));
-                } else {
-                    lines.push(format!("{indent}{k}:"));
-                    encode_list(sub, depth + 1, lines)?;
-                }
+        }
+        Value::List(sub) => {
+            if sub.is_empty() {
+                out.push_str(" []\n");
+            } else {
+                out.push('\n');
+                encode_list(sub, depth + 1, out)?;
             }
-            Value::String(s) => {
-                if s.contains(['\n', '\r']) {
-                    lines.push(format!("{indent}{k}: |"));
-                    for line in s.lines() {
-                        lines.push(format!("{indent}  {line}"));
-                    }
-                    lines.push(format!("{indent}|"));
-                } else if s.is_empty() {
-                    lines.push(format!("{indent}{k}:"));
-                } else {
-                    lines.push(format!("{indent}{k}: {}", encode_string_glyph(s)));
-                }
+        }
+        Value::String(s) => {
+            if s.contains(['\n', '\r']) {
+                out.push_str(" |\n");
+                encode_multiline_body(out, depth, s);
+            } else if s.is_empty() {
+                out.push('\n');
+            } else {
+                out.push(' ');
+                push_encoded_string_glyph(out, s);
+                out.push('\n');
             }
-            Value::Int(i) => {
-                lines.push(format!("{indent}{k}: !i {i}"));
+        }
+        Value::Int(i) => {
+            write!(out, " !i {i}\n").unwrap();
+        }
+        Value::Float(f) => {
+            out.push_str(" !f ");
+            let start = out.len();
+            write!(out, "{f}").unwrap();
+            if !out[start..].contains(['.', 'e', 'E']) {
+                out.push_str(".0");
             }
-            Value::Float(f) => {
-                let mut s = f.to_string();
-                if !s.contains('.') && !s.contains(['e', 'E']) {
-                    s.push_str(".0");
-                }
-                lines.push(format!("{indent}{k}: !f {s}"));
-            }
-            Value::Bool(b) => {
-                lines.push(format!("{indent}{k}: !b {}", if *b { "true" } else { "false" }));
-            }
-            Value::Bytes(b) => {
-                lines.push(format!("{indent}{k}: !xb {}", hex_encode(b).to_uppercase()));
-            }
-            Value::Tagged(t) => {
-                if t.value.contains(['\n', '\r']) {
-                    lines.push(format!("{indent}{k}: !{} |", t.tag));
-                    for line in t.value.lines() {
-                        lines.push(format!("{indent}  {line}"));
-                    }
-                    lines.push(format!("{indent}|"));
-                } else {
-                    lines.push(format!("{indent}{k}: !{} {}", t.tag, t.value));
-                }
+            out.push('\n');
+        }
+        Value::Bool(b) => {
+            out.push_str(if *b { " !b true\n" } else { " !b false\n" });
+        }
+        Value::Bytes(b) => {
+            out.push_str(" !xb ");
+            push_hex(out, b, true);
+            out.push('\n');
+        }
+        Value::Tagged(t) => {
+            if t.value.contains(['\n', '\r']) {
+                out.push_str(" !");
+                out.push_str(&t.tag);
+                out.push_str(" |\n");
+                encode_multiline_body(out, depth, &t.value);
+            } else {
+                out.push_str(" !");
+                out.push_str(&t.tag);
+                out.push(' ');
+                out.push_str(&t.value);
+                out.push('\n');
             }
         }
     }
     Ok(())
 }
 
-fn encode_list(items: &[Value], depth: usize, lines: &mut Vec<String>) -> Result<(), Error> {
+fn encode_dict(pairs: &[(String, Value)], depth: usize, out: &mut String) -> Result<(), Error> {
     if depth > 64 {
         return Err(err(0, "nesting depth exceeds limit"));
     }
-    let indent = "  ".repeat(depth);
+    for (k, v) in pairs {
+        encode_entry(out, depth, Some(k), v)?;
+    }
+    Ok(())
+}
+
+fn encode_list(items: &[Value], depth: usize, out: &mut String) -> Result<(), Error> {
+    if depth > 64 {
+        return Err(err(0, "nesting depth exceeds limit"));
+    }
     for v in items {
-        match v {
-            Value::Dict(sub) => {
-                if sub.is_empty() {
-                    lines.push(format!("{indent}- {{}}"));
-                } else {
-                    lines.push(format!("{indent}-"));
-                    encode_dict(sub, depth + 1, lines)?;
-                }
-            }
-            Value::List(sub) => {
-                if sub.is_empty() {
-                    lines.push(format!("{indent}- []"));
-                } else {
-                    lines.push(format!("{indent}-"));
-                    encode_list(sub, depth + 1, lines)?;
-                }
-            }
-            Value::String(s) => {
-                if s.contains(['\n', '\r']) {
-                    lines.push(format!("{indent}- |"));
-                    for line in s.lines() {
-                        lines.push(format!("{indent}  {line}"));
-                    }
-                    lines.push(format!("{indent}|"));
-                } else if s.is_empty() {
-                    lines.push(format!("{indent}-"));
-                } else {
-                    lines.push(format!("{indent}- {}", encode_string_glyph(s)));
-                }
-            }
-            Value::Int(i) => {
-                lines.push(format!("{indent}- !i {i}"));
-            }
-            Value::Float(f) => {
-                let mut s = f.to_string();
-                if !s.contains('.') && !s.contains(['e', 'E']) {
-                    s.push_str(".0");
-                }
-                lines.push(format!("{indent}- !f {s}"));
-            }
-            Value::Bool(b) => {
-                lines.push(format!("{indent}- !b {}", if *b { "true" } else { "false" }));
-            }
-            Value::Bytes(b) => {
-                lines.push(format!("{indent}- !xb {}", hex_encode(b).to_uppercase()));
-            }
-            Value::Tagged(t) => {
-                if t.value.contains(['\n', '\r']) {
-                    lines.push(format!("{indent}- !{} |", t.tag));
-                    for line in t.value.lines() {
-                        lines.push(format!("{indent}  {line}"));
-                    }
-                    lines.push(format!("{indent}|"));
-                } else {
-                    lines.push(format!("{indent}- !{} {}", t.tag, t.value));
-                }
-            }
-        }
+        encode_entry(out, depth, None, v)?;
     }
     Ok(())
 }
@@ -2509,7 +2529,13 @@ char_cp: !c U+4E2D
     fn extreme_numeric_looking_strings() {
         for s in MUST_TAG {
             let quoted = s.trim() != *s || s.contains('"') || s.contains('\\');
-            let body = if quoted { quote_glyph(s) } else { s.to_string() };
+            let body = if quoted {
+                let mut tmp = String::new();
+                push_quoted_glyph(&mut tmp, s);
+                tmp
+            } else {
+                s.to_string()
+            };
             let text = encode(&dict_a(Value::String((*s).into()))).unwrap();
             assert_eq!(text, format!("a: !s {body}\n"), "encode {s:?}");
             let parsed = parse(&text).unwrap();
@@ -3080,5 +3106,39 @@ char_cp: !c U+4E2D
         )]);
         assert_eq!(encode(&items).unwrap(), "items:\n  - \"a: b\"\n");
         assert_eq!(parse("items:\n  - \"a: b\"\n").unwrap(), items);
+    }
+
+    #[test]
+    fn conformance_suite() {
+        let conf_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("testdata")
+            .join("conformance");
+        let mut valid_paths: Vec<_> = std::fs::read_dir(conf_dir.join("valid"))
+            .unwrap()
+            .filter_map(|e| e.ok().map(|x| x.path()))
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("xun"))
+            .collect();
+        valid_paths.sort();
+        assert!(!valid_paths.is_empty());
+        for path in valid_paths {
+            let src = std::fs::read_to_string(&path).unwrap();
+            let doc = decode(&src).unwrap_or_else(|e| panic!("{} decode failed: {e}", path.display()));
+            let enc = encode(&doc).unwrap_or_else(|e| panic!("{} encode failed: {e}", path.display()));
+            let reparsed = decode(&enc).unwrap_or_else(|e| panic!("{} re-decode failed: {e}\n{enc}", path.display()));
+            assert_eq!(reparsed, doc, "round-trip mismatch for {}", path.display());
+        }
+
+        let mut invalid_paths: Vec<_> = std::fs::read_dir(conf_dir.join("invalid"))
+            .unwrap()
+            .filter_map(|e| e.ok().map(|x| x.path()))
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("xun"))
+            .collect();
+        invalid_paths.sort();
+        assert!(!invalid_paths.is_empty());
+        for path in invalid_paths {
+            let src = std::fs::read_to_string(&path).unwrap();
+            assert!(decode(&src).is_err(), "expected decode error for {}", path.display());
+        }
     }
 }

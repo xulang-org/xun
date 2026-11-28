@@ -252,20 +252,21 @@ func (t Tagged) AsVersion() ([]int, error) {
 	return ParseVersion(t.Value)
 }
 
+var sizeUnits = map[string]int64{
+	"B":   1,
+	"KB":  1000,
+	"MB":  1000 * 1000,
+	"GB":  1000 * 1000 * 1000,
+	"TB":  1000 * 1000 * 1000 * 1000,
+	"PB":  1000 * 1000 * 1000 * 1000 * 1000,
+	"KiB": 1024,
+	"MiB": 1024 * 1024,
+	"GiB": 1024 * 1024 * 1024,
+	"TiB": 1024 * 1024 * 1024 * 1024,
+	"PiB": 1024 * 1024 * 1024 * 1024 * 1024,
+}
+
 func ParseSize(s string) (int64, error) {
-	units := map[string]int64{
-		"B":   1,
-		"KB":  1000,
-		"MB":  1000 * 1000,
-		"GB":  1000 * 1000 * 1000,
-		"TB":  1000 * 1000 * 1000 * 1000,
-		"PB":  1000 * 1000 * 1000 * 1000 * 1000,
-		"KiB": 1024,
-		"MiB": 1024 * 1024,
-		"GiB": 1024 * 1024 * 1024,
-		"TiB": 1024 * 1024 * 1024 * 1024,
-		"PiB": 1024 * 1024 * 1024 * 1024 * 1024,
-	}
 	matches := szRe.FindStringSubmatch(s)
 	if len(matches) < 3 {
 		return 0, fmt.Errorf("invalid size format %q", s)
@@ -274,7 +275,7 @@ func ParseSize(s string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	unitVal := units[matches[2]]
+	unitVal := sizeUnits[matches[2]]
 	return int64(val * float64(unitVal)), nil
 }
 
@@ -375,7 +376,8 @@ func splitLines(source string) []line {
 	if source == "" {
 		return nil
 	}
-	var out []line
+	capHint := len(source)/24 + 8
+	out := make([]line, 0, capHint)
 	n, start := 1, 0
 	for i := 0; i <= len(source); i++ {
 		atEnd := i == len(source)
@@ -998,11 +1000,12 @@ func (p *parser) readMultiline(parentIndent int, tag, closer, chomp string, line
 	var parts []string
 	for p.peek() != nil {
 		l := p.peek()
-		stripped := strings.TrimRight(l.raw, " \t")
-		content := strings.TrimLeft(stripped, " ")
-		ind := len(l.raw) - len(strings.TrimLeft(l.raw, " "))
-		closerText := stripTrailingComment(content)
-		if !l.blank && ind == parentIndent && closerText == closer {
+		if l.blank {
+			parts = append(parts, "")
+			p.i++
+			continue
+		}
+		if l.indent == parentIndent && l.code == closer {
 			p.i++
 			s := strings.Join(parts, "\n")
 			switch chomp {
@@ -1018,12 +1021,7 @@ func (p *parser) readMultiline(parentIndent int, tag, closer, chomp string, line
 			}
 			return s
 		}
-		if l.blank {
-			parts = append(parts, "")
-			p.i++
-			continue
-		}
-		if ind < base && !l.blank {
+		if l.indent < base {
 			fail(l.n, "multiline body must indent +2, or close at opener indent")
 		}
 		if strings.Contains(l.raw, "\t") {
@@ -1374,6 +1372,32 @@ func Unmarshal(data []byte, v any) error {
 	return fmt.Errorf("xun: cannot unmarshal %T into %T", doc, elem.Interface())
 }
 
+const (
+	indentSpaces = "                                                                " +
+		"                                                                "
+	hexUpperChars = "0123456789ABCDEF"
+)
+
+func writeIndent(b *strings.Builder, depth int) {
+	need := depth * 2
+	for need > 0 {
+		chunk := need
+		if chunk > len(indentSpaces) {
+			chunk = len(indentSpaces)
+		}
+		b.WriteString(indentSpaces[:chunk])
+		need -= chunk
+	}
+}
+
+func writeHexUpper(b *strings.Builder, data []byte) {
+	b.Grow(len(data) * 2)
+	for _, x := range data {
+		b.WriteByte(hexUpperChars[x>>4])
+		b.WriteByte(hexUpperChars[x&0x0f])
+	}
+}
+
 func Encode(v any) (out string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -1386,6 +1410,16 @@ func Encode(v any) (out string, err error) {
 		}
 	}()
 
+	if m, ok := v.(map[string]any); ok {
+		if len(m) == 0 {
+			return "", nil
+		}
+		var b strings.Builder
+		b.Grow(len(m) * 32)
+		encodeStringMap(&b, m, 0)
+		return b.String(), nil
+	}
+
 	rv := reflect.ValueOf(v)
 	if rv.Kind() == reflect.Pointer {
 		rv = rv.Elem()
@@ -1397,9 +1431,10 @@ func Encode(v any) (out string, err error) {
 		return "", nil
 	}
 
-	var lines []string
-	encodeMap(rv, 0, &lines)
-	return strings.Join(lines, "\n") + "\n", nil
+	var b strings.Builder
+	b.Grow(rv.Len() * 32)
+	encodeMap(&b, rv, 0)
+	return b.String(), nil
 }
 
 func validateKey(k string) string {
@@ -1412,11 +1447,34 @@ func validateKey(k string) string {
 	return k
 }
 
-func encodeMap(rv reflect.Value, depth int, lines *[]string) {
+func encodeStringMap(b *strings.Builder, m map[string]any, depth int) {
 	if depth > maxDepth {
 		fail(0, "nesting depth exceeds limit")
 	}
-	indent := strings.Repeat("  ", depth)
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		keyStr := validateKey(k)
+		encodeEntry(b, depth, keyStr, true, m[k])
+	}
+}
+
+func encodeAnySlice(b *strings.Builder, items []any, depth int) {
+	if depth > maxDepth {
+		fail(0, "nesting depth exceeds limit")
+	}
+	for _, item := range items {
+		encodeEntry(b, depth, "", false, item)
+	}
+}
+
+func encodeMap(b *strings.Builder, rv reflect.Value, depth int) {
+	if depth > maxDepth {
+		fail(0, "nesting depth exceeds limit")
+	}
 	keys := rv.MapKeys()
 	sort.Slice(keys, func(i, j int) bool {
 		return keys[i].String() < keys[j].String()
@@ -1425,7 +1483,7 @@ func encodeMap(rv reflect.Value, depth int, lines *[]string) {
 	for _, k := range keys {
 		keyStr := validateKey(k.String())
 		val := rv.MapIndex(k).Interface()
-		encodeKeyVal(indent, keyStr, val, depth, lines)
+		encodeEntry(b, depth, keyStr, true, val)
 	}
 }
 
@@ -1509,30 +1567,41 @@ func needsQuotedGlyph(s string) bool {
 
 func quoteGlyph(s string) string {
 	var b strings.Builder
-	b.WriteByte('"')
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case '\\':
-			b.WriteString(`\\`)
-		case '"':
-			b.WriteString(`\"`)
-		default:
-			b.WriteByte(s[i])
-		}
-	}
-	b.WriteByte('"')
+	writeQuotedGlyph(&b, s)
 	return b.String()
 }
 
-func encodeStringGlyph(s string) string {
-	body := s
-	if needsQuotedGlyph(s) {
-		body = quoteGlyph(s)
+func writeQuotedGlyph(b *strings.Builder, s string) {
+	b.WriteByte('"')
+	start := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' || s[i] == '"' {
+			if i > start {
+				b.WriteString(s[start:i])
+			}
+			if s[i] == '\\' {
+				b.WriteString(`\\`)
+			} else {
+				b.WriteString(`\"`)
+			}
+			start = i + 1
+		}
 	}
+	if start < len(s) {
+		b.WriteString(s[start:])
+	}
+	b.WriteByte('"')
+}
+
+func writeEncodedStringGlyph(b *strings.Builder, s string) {
 	if needsStringTag(s) {
-		return "!s " + body
+		b.WriteString("!s ")
 	}
-	return body
+	if needsQuotedGlyph(s) {
+		writeQuotedGlyph(b, s)
+	} else {
+		b.WriteString(s)
+	}
 }
 
 func parseStringBody(body string, lineNo int) any {
@@ -1546,55 +1615,164 @@ func parseStringBody(body string, lineNo int) any {
 	return body
 }
 
-func encodeKeyVal(indent, key string, val any, depth int, lines *[]string) {
+func writeMultilineBody(b *strings.Builder, depth int, s string) {
+	cur := s
+	for {
+		idx := strings.IndexByte(cur, '\n')
+		var line string
+		if idx < 0 {
+			line = cur
+		} else {
+			line = cur[:idx]
+		}
+		if len(line) > 0 && line[len(line)-1] == '\r' {
+			line = line[:len(line)-1]
+		}
+		writeIndent(b, depth+1)
+		b.WriteString(line)
+		b.WriteByte('\n')
+		if idx < 0 {
+			break
+		}
+		cur = cur[idx+1:]
+	}
+	writeIndent(b, depth)
+	b.WriteString("|\n")
+}
+
+func writeFloatToken(b *strings.Builder, val float64, bitSize int) {
+	var scratch [64]byte
+	buf := strconv.AppendFloat(scratch[:0], val, 'g', -1, bitSize)
+	b.WriteString(" !f ")
+	b.Write(buf)
+	hasDotOrExp := false
+	for _, c := range buf {
+		if c == '.' || c == 'e' || c == 'E' {
+			hasDotOrExp = true
+			break
+		}
+	}
+	if !hasDotOrExp {
+		b.WriteString(".0")
+	}
+	b.WriteByte('\n')
+}
+
+func encodeEntry(b *strings.Builder, depth int, key string, hasKey bool, val any) {
+	writeIndent(b, depth)
+	if hasKey {
+		b.WriteString(key)
+		b.WriteByte(':')
+	} else {
+		b.WriteByte('-')
+	}
 	if val == nil {
-		*lines = append(*lines, fmt.Sprintf("%s%s:", indent, key))
+		b.WriteByte('\n')
 		return
 	}
 
+	var scratch [64]byte
 	switch v := val.(type) {
+	case map[string]any:
+		if len(v) == 0 {
+			b.WriteString(" {}\n")
+		} else {
+			b.WriteByte('\n')
+			encodeStringMap(b, v, depth+1)
+		}
+	case []any:
+		if len(v) == 0 {
+			b.WriteString(" []\n")
+		} else {
+			b.WriteByte('\n')
+			encodeAnySlice(b, v, depth+1)
+		}
 	case Tagged:
 		if strings.ContainsAny(v.Value, "\n\r") {
-			*lines = append(*lines, fmt.Sprintf("%s%s: !%s |", indent, key, v.Tag))
-			for _, line := range strings.Split(strings.ReplaceAll(v.Value, "\r\n", "\n"), "\n") {
-				*lines = append(*lines, fmt.Sprintf("%s  %s", indent, line))
-			}
-			*lines = append(*lines, fmt.Sprintf("%s|", indent))
+			b.WriteString(" !")
+			b.WriteString(v.Tag)
+			b.WriteString(" |\n")
+			writeMultilineBody(b, depth, v.Value)
 		} else {
-			*lines = append(*lines, fmt.Sprintf("%s%s: !%s %s", indent, key, v.Tag, v.Value))
+			b.WriteString(" !")
+			b.WriteString(v.Tag)
+			b.WriteByte(' ')
+			b.WriteString(v.Value)
+			b.WriteByte('\n')
 		}
 	case time.Time:
-		*lines = append(*lines, fmt.Sprintf("%s%s: !dt %s", indent, key, v.Format(time.RFC3339Nano)))
+		b.WriteString(" !dt ")
+		b.Write(v.AppendFormat(scratch[:0], time.RFC3339Nano))
+		b.WriteByte('\n')
 	case net.IP:
-		*lines = append(*lines, fmt.Sprintf("%s%s: !ip %s", indent, key, v.String()))
+		b.WriteString(" !ip ")
+		b.WriteString(v.String())
+		b.WriteByte('\n')
 	case []byte:
-		*lines = append(*lines, fmt.Sprintf("%s%s: !xb %s", indent, key, strings.ToUpper(hex.EncodeToString(v))))
+		b.WriteString(" !xb ")
+		writeHexUpper(b, v)
+		b.WriteByte('\n')
 	case string:
 		if strings.ContainsAny(v, "\n\r") {
-			*lines = append(*lines, fmt.Sprintf("%s%s: |", indent, key))
-			for _, line := range strings.Split(strings.ReplaceAll(v, "\r\n", "\n"), "\n") {
-				*lines = append(*lines, fmt.Sprintf("%s  %s", indent, line))
-			}
-			*lines = append(*lines, fmt.Sprintf("%s|", indent))
+			b.WriteString(" |\n")
+			writeMultilineBody(b, depth, v)
 		} else if v == "" {
-			*lines = append(*lines, fmt.Sprintf("%s%s:", indent, key))
+			b.WriteByte('\n')
 		} else {
-			*lines = append(*lines, fmt.Sprintf("%s%s: %s", indent, key, encodeStringGlyph(v)))
+			b.WriteByte(' ')
+			writeEncodedStringGlyph(b, v)
+			b.WriteByte('\n')
 		}
 	case bool:
-		bStr := "false"
 		if v {
-			bStr = "true"
+			b.WriteString(" !b true\n")
+		} else {
+			b.WriteString(" !b false\n")
 		}
-		*lines = append(*lines, fmt.Sprintf("%s%s: !b %s", indent, key, bStr))
-	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
-		*lines = append(*lines, fmt.Sprintf("%s%s: !i %v", indent, key, v))
-	case float32, float64:
-		s := fmt.Sprintf("%v", v)
-		if !strings.Contains(s, ".") && !strings.ContainsAny(s, "eE") {
-			s += ".0"
-		}
-		*lines = append(*lines, fmt.Sprintf("%s%s: !f %s", indent, key, s))
+	case int:
+		b.WriteString(" !i ")
+		b.Write(strconv.AppendInt(scratch[:0], int64(v), 10))
+		b.WriteByte('\n')
+	case int64:
+		b.WriteString(" !i ")
+		b.Write(strconv.AppendInt(scratch[:0], v, 10))
+		b.WriteByte('\n')
+	case int32:
+		b.WriteString(" !i ")
+		b.Write(strconv.AppendInt(scratch[:0], int64(v), 10))
+		b.WriteByte('\n')
+	case int16:
+		b.WriteString(" !i ")
+		b.Write(strconv.AppendInt(scratch[:0], int64(v), 10))
+		b.WriteByte('\n')
+	case int8:
+		b.WriteString(" !i ")
+		b.Write(strconv.AppendInt(scratch[:0], int64(v), 10))
+		b.WriteByte('\n')
+	case uint:
+		b.WriteString(" !i ")
+		b.Write(strconv.AppendUint(scratch[:0], uint64(v), 10))
+		b.WriteByte('\n')
+	case uint64:
+		b.WriteString(" !i ")
+		b.Write(strconv.AppendUint(scratch[:0], v, 10))
+		b.WriteByte('\n')
+	case uint32:
+		b.WriteString(" !i ")
+		b.Write(strconv.AppendUint(scratch[:0], uint64(v), 10))
+		b.WriteByte('\n')
+	case uint16:
+		b.WriteString(" !i ")
+		b.Write(strconv.AppendUint(scratch[:0], uint64(v), 10))
+		b.WriteByte('\n')
+	case uint8:
+		b.WriteString(" !i ")
+		b.Write(strconv.AppendUint(scratch[:0], uint64(v), 10))
+		b.WriteByte('\n')
+	case float64:
+		writeFloatToken(b, v, 64)
+	case float32:
+		writeFloatToken(b, float64(v), 32)
 	default:
 		rv := reflect.ValueOf(val)
 		if rv.Kind() == reflect.Pointer {
@@ -1602,101 +1780,32 @@ func encodeKeyVal(indent, key string, val any, depth int, lines *[]string) {
 		}
 		if rv.Kind() == reflect.Map {
 			if rv.Len() == 0 {
-				*lines = append(*lines, fmt.Sprintf("%s%s: {}", indent, key))
+				b.WriteString(" {}\n")
 			} else {
-				*lines = append(*lines, fmt.Sprintf("%s%s:", indent, key))
-				encodeMap(rv, depth+1, lines)
+				b.WriteByte('\n')
+				encodeMap(b, rv, depth+1)
 			}
 		} else if rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
 			if rv.Len() == 0 {
-				*lines = append(*lines, fmt.Sprintf("%s%s: []", indent, key))
+				b.WriteString(" []\n")
 			} else {
-				*lines = append(*lines, fmt.Sprintf("%s%s:", indent, key))
-				encodeSlice(rv, depth+1, lines)
+				b.WriteByte('\n')
+				encodeSlice(b, rv, depth+1)
 			}
-		} else {
+		} else if hasKey {
 			fail(0, "unsupported type %T for key %s", val, key)
-		}
-	}
-}
-
-func encodeSlice(rv reflect.Value, depth int, lines *[]string) {
-	if depth > maxDepth {
-		fail(0, "nesting depth exceeds limit")
-	}
-	indent := strings.Repeat("  ", depth)
-	for i := 0; i < rv.Len(); i++ {
-		val := rv.Index(i).Interface()
-		encodeListItem(indent, val, depth, lines)
-	}
-}
-
-func encodeListItem(indent string, val any, depth int, lines *[]string) {
-	if val == nil {
-		*lines = append(*lines, fmt.Sprintf("%s-", indent))
-		return
-	}
-
-	switch v := val.(type) {
-	case Tagged:
-		if strings.ContainsAny(v.Value, "\n\r") {
-			*lines = append(*lines, fmt.Sprintf("%s- !%s |", indent, v.Tag))
-			for _, line := range strings.Split(strings.ReplaceAll(v.Value, "\r\n", "\n"), "\n") {
-				*lines = append(*lines, fmt.Sprintf("%s  %s", indent, line))
-			}
-			*lines = append(*lines, fmt.Sprintf("%s|", indent))
-		} else {
-			*lines = append(*lines, fmt.Sprintf("%s- !%s %s", indent, v.Tag, v.Value))
-		}
-	case []byte:
-		*lines = append(*lines, fmt.Sprintf("%s- !xb %s", indent, strings.ToUpper(hex.EncodeToString(v))))
-	case string:
-		if strings.ContainsAny(v, "\n\r") {
-			*lines = append(*lines, fmt.Sprintf("%s- |", indent))
-			for _, line := range strings.Split(strings.ReplaceAll(v, "\r\n", "\n"), "\n") {
-				*lines = append(*lines, fmt.Sprintf("%s  %s", indent, line))
-			}
-			*lines = append(*lines, fmt.Sprintf("%s|", indent))
-		} else if v == "" {
-			*lines = append(*lines, fmt.Sprintf("%s-", indent))
-		} else {
-			*lines = append(*lines, fmt.Sprintf("%s- %s", indent, encodeStringGlyph(v)))
-		}
-	case bool:
-		bStr := "false"
-		if v {
-			bStr = "true"
-		}
-		*lines = append(*lines, fmt.Sprintf("%s- !b %s", indent, bStr))
-	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
-		*lines = append(*lines, fmt.Sprintf("%s- !i %v", indent, v))
-	case float32, float64:
-		s := fmt.Sprintf("%v", v)
-		if !strings.Contains(s, ".") && !strings.ContainsAny(s, "eE") {
-			s += ".0"
-		}
-		*lines = append(*lines, fmt.Sprintf("%s- !f %s", indent, s))
-	default:
-		rv := reflect.ValueOf(val)
-		if rv.Kind() == reflect.Pointer {
-			rv = rv.Elem()
-		}
-		if rv.Kind() == reflect.Map {
-			if rv.Len() == 0 {
-				*lines = append(*lines, fmt.Sprintf("%s- {}", indent))
-			} else {
-				*lines = append(*lines, fmt.Sprintf("%s-", indent))
-				encodeMap(rv, depth+1, lines)
-			}
-		} else if rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
-			if rv.Len() == 0 {
-				*lines = append(*lines, fmt.Sprintf("%s- []", indent))
-			} else {
-				*lines = append(*lines, fmt.Sprintf("%s-", indent))
-				encodeSlice(rv, depth+1, lines)
-			}
 		} else {
 			fail(0, "unsupported list item type %T", val)
 		}
+	}
+}
+
+func encodeSlice(b *strings.Builder, rv reflect.Value, depth int) {
+	if depth > maxDepth {
+		fail(0, "nesting depth exceeds limit")
+	}
+	for i := 0; i < rv.Len(); i++ {
+		val := rv.Index(i).Interface()
+		encodeEntry(b, depth, "", false, val)
 	}
 }

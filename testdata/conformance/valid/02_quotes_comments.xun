@@ -1,0 +1,19 @@
+"a:b": 1
+"my key":
+quote_in: "say \"hi\""
+slash_in: "path\\to"
+lead_sp: " leading"
+trail_sp: "trailing "
+struct_colon: "hello: world"
+struct_hash: "#hash"
+struct_mid_hash: "foo # bar"
+struct_pipe: !s "|foo"
+num_space: !s "8080 "
+inline_hash: foo#bar
+port: 8080 # trailing comment
+items:
+  - one # item comment
+  - two
+end_test:
+  x: 1 # inner comment
+end end_test # comment after end

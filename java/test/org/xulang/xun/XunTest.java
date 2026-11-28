@@ -72,6 +72,7 @@ public final class XunTest {
     testRfc0002TraditionalCompactArrayRegression();
     testRfc0002EndAsInlineObjectValue();
     testRfc0002InlineObjectWithComplexTaggedValues();
+    testConformanceSuite(root);
     if (failed > 0) {
       System.err.println(failed + " failed");
       System.exit(1);
@@ -483,14 +484,36 @@ custom_v: !sql SELECT * FROM users
     }
   }
 
-  static void eq(Object a, Object b, String msg) {
+  static boolean deepEquals(Object a, Object b) {
+    if (a == b) return true;
+    if (a == null || b == null) return false;
     if (a instanceof byte[] && b instanceof byte[]) {
-      if (!Arrays.equals((byte[]) a, (byte[]) b)) {
-        fail(msg + ": " + a + " != " + b);
-      }
-      return;
+      return Arrays.equals((byte[]) a, (byte[]) b);
     }
-    if (a == null ? b != null : !a.equals(b)) fail(msg + ": " + a + " != " + b);
+    if (a instanceof Map<?, ?> && b instanceof Map<?, ?>) {
+      Map<?, ?> ma = (Map<?, ?>) a;
+      Map<?, ?> mb = (Map<?, ?>) b;
+      if (ma.size() != mb.size()) return false;
+      for (Map.Entry<?, ?> e : ma.entrySet()) {
+        if (!mb.containsKey(e.getKey())) return false;
+        if (!deepEquals(e.getValue(), mb.get(e.getKey()))) return false;
+      }
+      return true;
+    }
+    if (a instanceof List<?> && b instanceof List<?>) {
+      List<?> la = (List<?>) a;
+      List<?> lb = (List<?>) b;
+      if (la.size() != lb.size()) return false;
+      for (int i = 0; i < la.size(); i++) {
+        if (!deepEquals(la.get(i), lb.get(i))) return false;
+      }
+      return true;
+    }
+    return a.equals(b);
+  }
+
+  static void eq(Object a, Object b, String msg) {
+    if (!deepEquals(a, b)) fail(msg + ": " + a + " != " + b);
   }
 
   static void fail(String msg) {
@@ -932,5 +955,30 @@ custom_v: !sql SELECT * FROM users
     eq(item.get("hex"), new Xun.Tagged("x", "FF"), "rfc0002 complex !x");
     eq(item.get("bytes"), new byte[] {(byte) 0xaa, (byte) 0xbb}, "rfc0002 complex !xb");
     eq(item.get("when"), new Xun.Tagged("dt", "2024-01-15T10:00:00Z"), "rfc0002 complex !dt");
+  }
+
+  static void testConformanceSuite(Path root) throws Exception {
+    Path conf = root.resolve("testdata").resolve("conformance");
+    List<Path> validFiles;
+    try (var stream = Files.list(conf.resolve("valid"))) {
+      validFiles = stream.filter(p -> p.toString().endsWith(".xun")).sorted().toList();
+    }
+    if (validFiles.isEmpty()) fail("no valid conformance fixtures");
+    for (Path p : validFiles) {
+      String src = Files.readString(p);
+      Map<String, Object> doc = Xun.decode(src);
+      String enc = Xun.encode(doc);
+      Map<String, Object> reparsed = Xun.decode(enc);
+      eq(reparsed, doc, "conformance valid " + p.getFileName());
+    }
+    List<Path> invalidFiles;
+    try (var stream = Files.list(conf.resolve("invalid"))) {
+      invalidFiles = stream.filter(p -> p.toString().endsWith(".xun")).sorted().toList();
+    }
+    if (invalidFiles.isEmpty()) fail("no invalid conformance fixtures");
+    for (Path p : invalidFiles) {
+      String src = Files.readString(p);
+      throwsXun(src, "conformance invalid " + p.getFileName());
+    }
   }
 }

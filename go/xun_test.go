@@ -1354,3 +1354,50 @@ func TestParityAdditions(t *testing.T) {
 		t.Fatalf("structure-like string round-trip: got %#v want %#v", dec, sIn)
 	}
 }
+
+func TestConformanceSuite(t *testing.T) {
+	_, file, _, _ := runtime.Caller(0)
+	confDir := filepath.Join(filepath.Dir(file), "..", "testdata", "conformance")
+
+	validFiles, err := filepath.Glob(filepath.Join(confDir, "valid", "*.xun"))
+	if err != nil || len(validFiles) == 0 {
+		t.Fatalf("missing valid conformance fixtures: %v", err)
+	}
+	sort.Strings(validFiles)
+	for _, path := range validFiles {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, err := Decode(string(b))
+		if err != nil {
+			t.Fatalf("%s decode failed: %v", filepath.Base(path), err)
+		}
+		enc, err := Encode(doc)
+		if err != nil {
+			t.Fatalf("%s encode failed: %v", filepath.Base(path), err)
+		}
+		reparsed, err := Decode(enc)
+		if err != nil {
+			t.Fatalf("%s re-decode failed: %v\nencoded:\n%s", filepath.Base(path), err, enc)
+		}
+		if !reflect.DeepEqual(reparsed, doc) {
+			t.Fatalf("%s round-trip mismatch:\n got: %#v\nwant: %#v", filepath.Base(path), reparsed, doc)
+		}
+	}
+
+	invalidFiles, err := filepath.Glob(filepath.Join(confDir, "invalid", "*.xun"))
+	if err != nil || len(invalidFiles) == 0 {
+		t.Fatalf("missing invalid conformance fixtures: %v", err)
+	}
+	sort.Strings(invalidFiles)
+	for _, path := range invalidFiles {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Decode(string(b)); err == nil {
+			t.Fatalf("%s expected decode error, got nil", filepath.Base(path))
+		}
+	}
+}

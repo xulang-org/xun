@@ -1,0 +1,14 @@
+server:
+  host: localhost
+  tls:
+    cert: /etc/ssl/cert.pem
+  end tls
+end server
+services:
+  - {host: 10.0.0.1, port: !n 80, tags: !s[api, v1]}
+  - host: 10.0.0.2 # block item
+    port: !n 81 # continuation comment
+    mode: !o 644
+peers: [{host: a, port: 80}, {host: b, port: 81}]
+matrix: !o[{a: 1, b: 2}, {c: 3}]
+end

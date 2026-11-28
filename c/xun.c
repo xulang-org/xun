@@ -1,7 +1,6 @@
 #include "xun.h"
 
 #include <ctype.h>
-#include <regex.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -10,10 +9,17 @@
 
 #define MAX_BYTES (1024 * 1024)
 #define MAX_DEPTH 64
+#define ARENA_CHUNK_SIZE 32768
+#define ARENA_HDR_SIZE ((sizeof(arena_chunk) + 15) & ~(size_t)15)
+
+typedef struct arena_chunk {
+  struct arena_chunk *next;
+  size_t used;
+  size_t cap;
+} arena_chunk;
 
 typedef struct {
-  void **p;
-  size_t n, cap;
+  arena_chunk *head;
 } arena;
 
 typedef struct {
@@ -52,48 +58,267 @@ static void fail(parser *p, int line_no, const char *fmt, ...) {
   longjmp(p->jmp, 1);
 }
 
-static void *areq(parser *p, size_t n) {
-  void *x = calloc(1, n);
-  if (!x) fail(p, 0, "out of memory");
-  if (p->a->n == p->a->cap) {
-    size_t cap = p->a->cap ? p->a->cap * 2 : 32;
-    void **np = realloc(p->a->p, cap * sizeof(void *));
-    if (!np) fail(p, 0, "out of memory");
-    p->a->p = np;
-    p->a->cap = cap;
+static void arena_free_all(arena *a) {
+  arena_chunk *c = a->head;
+  while (c) {
+    arena_chunk *next = c->next;
+    free(c);
+    c = next;
   }
-  p->a->p[p->a->n++] = x;
-  return x;
+  a->head = NULL;
+}
+
+static void *areq_align(parser *p, size_t n, size_t align, int zero_init) {
+  if (n == 0) n = 1;
+  arena_chunk *c = p->a->head;
+  size_t aligned_used = c ? ((c->used + align - 1) & ~(align - 1)) : 0;
+  if (!c || aligned_used + n > c->cap) {
+    size_t cap = n > ARENA_CHUNK_SIZE ? n : ARENA_CHUNK_SIZE;
+    arena_chunk *nc = malloc(ARENA_HDR_SIZE + cap);
+    if (!nc) fail(p, 0, "out of memory");
+    nc->next = c;
+    nc->used = 0;
+    nc->cap = cap;
+    p->a->head = nc;
+    c = nc;
+    aligned_used = 0;
+  }
+  void *ptr = (char *)c + ARENA_HDR_SIZE + aligned_used;
+  c->used = aligned_used + n;
+  if (zero_init) memset(ptr, 0, n);
+  return ptr;
+}
+
+static void *areq(parser *p, size_t n) {
+  return areq_align(p, n, 16, 1);
+}
+
+static void *areq_raw(parser *p, size_t n) {
+  return areq_align(p, n, 16, 0);
 }
 
 static char *astrdup(parser *p, const char *s) {
   size_t n = strlen(s);
-  char *d = areq(p, n + 1);
+  char *d = areq_align(p, n + 1, 1, 0);
   memcpy(d, s, n + 1);
   return d;
 }
 
 static char *astrndup(parser *p, const char *s, size_t n) {
-  char *d = areq(p, n + 1);
+  char *d = areq_align(p, n + 1, 1, 0);
   memcpy(d, s, n);
   d[n] = 0;
   return d;
-}
-
-static int fullmatch(const char *pat, const char *s) {
-  regex_t re;
-  if (regcomp(&re, pat, REG_EXTENDED | REG_NOSUB) != 0) return 0;
-  int r = regexec(&re, s, 0, NULL, 0);
-  regfree(&re);
-  return r == 0;
 }
 
 static int starts_with(const char *s, const char *pfx) {
   return strncmp(s, pfx, strlen(pfx)) == 0;
 }
 
+static int is_ascii_digit(char c) {
+  return c >= '0' && c <= '9';
+}
+
+static int is_ascii_hex(char c) {
+  return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+static int is_ascii_alpha(char c) {
+  return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+}
+
+static int is_digits_n(const char *s, size_t n) {
+  for (size_t i = 0; i < n; i++) {
+    if (!is_ascii_digit(s[i])) return 0;
+  }
+  return 1;
+}
+
+static int is_hex_n(const char *s, size_t n) {
+  for (size_t i = 0; i < n; i++) {
+    if (!is_ascii_hex(s[i])) return 0;
+  }
+  return 1;
+}
+
+static int is_signed_digits(const char *s) {
+  if (*s == '-') s++;
+  if (!is_ascii_digit(*s)) return 0;
+  while (*s) {
+    if (!is_ascii_digit(*s)) return 0;
+    s++;
+  }
+  return 1;
+}
+
+static int is_signed_decimal_simple(const char *s) {
+  if (*s == '-') s++;
+  if (!is_ascii_digit(*s)) return 0;
+  while (is_ascii_digit(*s)) s++;
+  if (*s != '.') return 0;
+  s++;
+  if (!is_ascii_digit(*s)) return 0;
+  while (is_ascii_digit(*s)) s++;
+  return *s == 0;
+}
+
+static int is_float_literal(const char *s) {
+  if (*s == '-') s++;
+  if (!is_ascii_digit(*s)) return 0;
+  while (is_ascii_digit(*s)) s++;
+  int has_dot = 0;
+  if (*s == '.') {
+    has_dot = 1;
+    s++;
+    if (!is_ascii_digit(*s)) return 0;
+    while (is_ascii_digit(*s)) s++;
+  }
+  if (*s == 'e' || *s == 'E') {
+    s++;
+    if (*s == '+' || *s == '-') s++;
+    if (!is_ascii_digit(*s)) return 0;
+    while (is_ascii_digit(*s)) s++;
+    return *s == 0;
+  }
+  return has_dot && *s == 0;
+}
+
+static int is_octal_str(const char *s) {
+  if (!*s) return 0;
+  while (*s) {
+    if (*s < '0' || *s > '7') return 0;
+    s++;
+  }
+  return 1;
+}
+
+static int is_hex_str(const char *s) {
+  if (!*s) return 0;
+  while (*s) {
+    if (!is_ascii_hex(*s)) return 0;
+    s++;
+  }
+  return 1;
+}
+
+static int is_date_str(const char *s) {
+  return strlen(s) == 10 && s[4] == '-' && s[7] == '-'
+         && is_digits_n(s, 4) && is_digits_n(s + 5, 2) && is_digits_n(s + 8, 2);
+}
+
+static int is_time_str(const char *s) {
+  size_t len = strlen(s);
+  if (len < 5 || !is_digits_n(s, 2) || s[2] != ':' || !is_digits_n(s + 3, 2)) return 0;
+  if (len == 5) return 1;
+  if (len < 8 || s[5] != ':' || !is_digits_n(s + 6, 2)) return 0;
+  if (len == 8) return 1;
+  if (s[8] != '.' || len == 9) return 0;
+  return is_digits_n(s + 9, len - 9);
+}
+
+static int is_datetime_str(const char *s) {
+  size_t len = strlen(s);
+  if (len < 20) return 0;
+  if (!is_digits_n(s, 4) || s[4] != '-' || !is_digits_n(s + 5, 2) || s[7] != '-'
+      || !is_digits_n(s + 8, 2) || s[10] != 'T' || !is_digits_n(s + 11, 2)
+      || s[13] != ':' || !is_digits_n(s + 14, 2) || s[16] != ':' || !is_digits_n(s + 17, 2)) {
+    return 0;
+  }
+  const char *p = s + 19;
+  if (*p == '.') {
+    p++;
+    if (!is_ascii_digit(*p)) return 0;
+    while (is_ascii_digit(*p)) p++;
+  }
+  if (p[0] == 'Z' && p[1] == 0) return 1;
+  if ((p[0] == '+' || p[0] == '-') && is_digits_n(p + 1, 2) && p[3] == ':'
+      && is_digits_n(p + 4, 2) && p[6] == 0) {
+    return 1;
+  }
+  return 0;
+}
+
+static int is_tz_str(const char *s) {
+  if (strcmp(s, "Z") == 0 || strcmp(s, "UTC") == 0) return 1;
+  if ((s[0] == '+' || s[0] == '-') && strlen(s) == 6 && s[3] == ':'
+      && is_digits_n(s + 1, 2) && is_digits_n(s + 4, 2)) {
+    return 1;
+  }
+  /* ^[A-Za-z_]+(/[A-Za-z0-9_+-]+)+$ */
+  const char *p = s;
+  if (!(is_ascii_alpha(*p) || *p == '_')) return 0;
+  while (is_ascii_alpha(*p) || *p == '_') p++;
+  if (*p != '/') return 0;
+  while (*p == '/') {
+    p++;
+    if (!*p) return 0;
+    const char *seg = p;
+    while (is_ascii_alpha(*p) || is_ascii_digit(*p) || *p == '_' || *p == '+' || *p == '-') p++;
+    if (p == seg) return 0;
+  }
+  return *p == 0;
+}
+
+static int is_size_str(const char *s) {
+  const char *p = s;
+  if (!is_ascii_digit(*p)) return 0;
+  while (is_ascii_digit(*p)) p++;
+  if (*p == '.') {
+    p++;
+    if (!is_ascii_digit(*p)) return 0;
+    while (is_ascii_digit(*p)) p++;
+  }
+  return strcmp(p, "B") == 0 || strcmp(p, "KB") == 0 || strcmp(p, "MB") == 0
+         || strcmp(p, "GB") == 0 || strcmp(p, "TB") == 0 || strcmp(p, "PB") == 0
+         || strcmp(p, "KiB") == 0 || strcmp(p, "MiB") == 0 || strcmp(p, "GiB") == 0
+         || strcmp(p, "TiB") == 0 || strcmp(p, "PiB") == 0;
+}
+
+static int is_version_str(const char *s) {
+  const char *p = s;
+  if (!is_ascii_digit(*p)) return 0;
+  while (is_ascii_digit(*p)) p++;
+  while (*p == '.') {
+    p++;
+    if (!is_ascii_digit(*p)) return 0;
+    while (is_ascii_digit(*p)) p++;
+  }
+  return *p == 0;
+}
+
+static int is_uuid_str(const char *s) {
+  return strlen(s) == 36 && s[8] == '-' && s[13] == '-' && s[18] == '-' && s[23] == '-'
+         && is_hex_n(s, 8) && is_hex_n(s + 9, 4) && is_hex_n(s + 14, 4)
+         && is_hex_n(s + 19, 4) && is_hex_n(s + 24, 12);
+}
+
+static int parse_ipv4_octets(const char *s, uint8_t out[4]) {
+  const char *p = s;
+  for (int seg = 0; seg < 4; seg++) {
+    const char *st = p;
+    int val = 0;
+    while (is_ascii_digit(*p)) {
+      val = val * 10 + (*p - '0');
+      p++;
+      if (p - st > 3 || val > 255) return 0;
+    }
+    size_t dlen = (size_t)(p - st);
+    if (dlen == 0 || (dlen > 1 && st[0] == '0')) return 0;
+    if (seg < 3) {
+      if (*p != '.') return 0;
+      p++;
+    }
+    out[seg] = (uint8_t)val;
+  }
+  return *p == 0;
+}
+
 static int is_ident(const char *s) {
-  return fullmatch("^[A-Za-z_][A-Za-z0-9_]*$", s);
+  if (!s || !(is_ascii_alpha(s[0]) || s[0] == '_')) return 0;
+  for (size_t i = 1; s[i]; i++) {
+    if (!(is_ascii_alpha(s[i]) || is_ascii_digit(s[i]) || s[i] == '_')) return 0;
+  }
+  return 1;
 }
 
 static char *parse_quoted_prefix(parser *p, const char *raw, int line_no, size_t *out_end);
@@ -275,38 +500,30 @@ static xun_value *vdict(parser *p) {
 }
 
 static void list_push(parser *p, xun_value *arr, xun_value *item) {
-  xun_value **nitems = calloc(arr->u.list.len + 1, sizeof(xun_value *));
-  if (!nitems) fail(p, 0, "out of memory");
-  if (p->a->n == p->a->cap) {
-    size_t cap = p->a->cap ? p->a->cap * 2 : 32;
-    void **np = realloc(p->a->p, cap * sizeof(void *));
-    if (!np) fail(p, 0, "out of memory");
-    p->a->p = np;
-    p->a->cap = cap;
+  size_t len = arr->u.list.len;
+  if (len == 0) {
+    arr->u.list.items = areq_raw(p, 8 * sizeof(xun_value *));
+  } else if (len >= 8 && (len & (len - 1)) == 0) {
+    xun_value **nitems = areq_raw(p, len * 2 * sizeof(xun_value *));
+    memcpy(nitems, arr->u.list.items, len * sizeof(xun_value *));
+    arr->u.list.items = nitems;
   }
-  p->a->p[p->a->n++] = nitems;
-  if (arr->u.list.items) memcpy(nitems, arr->u.list.items, arr->u.list.len * sizeof(xun_value *));
-  nitems[arr->u.list.len] = item;
-  arr->u.list.items = nitems;
-  arr->u.list.len++;
+  arr->u.list.items[len] = item;
+  arr->u.list.len = len + 1;
 }
 
 static void dict_put(parser *p, xun_value *obj, const char *key, xun_value *val) {
-  struct xun_pair *npairs = calloc(obj->u.dict.len + 1, sizeof(struct xun_pair));
-  if (!npairs) fail(p, 0, "out of memory");
-  if (p->a->n == p->a->cap) {
-    size_t cap = p->a->cap ? p->a->cap * 2 : 32;
-    void **np = realloc(p->a->p, cap * sizeof(void *));
-    if (!np) fail(p, 0, "out of memory");
-    p->a->p = np;
-    p->a->cap = cap;
+  size_t len = obj->u.dict.len;
+  if (len == 0) {
+    obj->u.dict.items = areq_raw(p, 8 * sizeof(struct xun_pair));
+  } else if (len >= 8 && (len & (len - 1)) == 0) {
+    struct xun_pair *npairs = areq_raw(p, len * 2 * sizeof(struct xun_pair));
+    memcpy(npairs, obj->u.dict.items, len * sizeof(struct xun_pair));
+    obj->u.dict.items = npairs;
   }
-  p->a->p[p->a->n++] = npairs;
-  if (obj->u.dict.items) memcpy(npairs, obj->u.dict.items, obj->u.dict.len * sizeof(struct xun_pair));
-  npairs[obj->u.dict.len].key = astrdup(p, key);
-  npairs[obj->u.dict.len].val = val;
-  obj->u.dict.items = npairs;
-  obj->u.dict.len++;
+  obj->u.dict.items[len].key = astrdup(p, key);
+  obj->u.dict.items[len].val = val;
+  obj->u.dict.len = len + 1;
 }
 
 static int dict_has(xun_value *obj, const char *key) {
@@ -341,7 +558,7 @@ static char *strip_underscores(parser *p, const char *s, int n) {
     fail(p, n, "invalid numeric underscores");
   }
   size_t len = strlen(s);
-  char *out = areq(p, len + 1);
+  char *out = areq_align(p, len + 1, 1, 0);
   size_t j = 0;
   for (size_t i = 0; i < len; i++) {
     if (s[i] != '_') out[j++] = s[i];
@@ -358,13 +575,13 @@ static int leading_zero_int(const char *s) {
 static xun_value *parse_n(parser *p, const char *g, int n) {
   char *s = strip_underscores(p, g, n);
   if (leading_zero_int(s)) fail(p, n, "leading zeros are not allowed");
-  if (fullmatch("^-?[0-9]+$", s)) {
+  if (is_signed_digits(s)) {
     char *end = NULL;
     long long v = strtoll(s, &end, 10);
     if (!end || *end) fail(p, n, "invalid number");
     return vint(p, v);
   }
-  if (fullmatch("^-?[0-9]+\\.[0-9]+([eE][+-]?[0-9]+)?$", s) || fullmatch("^-?[0-9]+[eE][+-]?[0-9]+$", s)) {
+  if (is_float_literal(s)) {
     return vfloat(p, strtod(s, NULL));
   }
   fail(p, n, "invalid number");
@@ -373,7 +590,7 @@ static xun_value *parse_n(parser *p, const char *g, int n) {
 
 static xun_value *parse_i(parser *p, const char *g, int n) {
   char *s = strip_underscores(p, g, n);
-  if (!fullmatch("^-?[0-9]+$", s)) fail(p, n, "invalid integer");
+  if (!is_signed_digits(s)) fail(p, n, "invalid integer");
   if (leading_zero_int(s)) fail(p, n, "leading zeros are not allowed");
   return vint(p, strtoll(s, NULL, 10));
 }
@@ -387,8 +604,8 @@ static xun_value *parse_f(parser *p, const char *g, int n) {
 static xun_value *parse_unix(parser *p, const char *g, int n) {
   char *s = strip_underscores(p, g, n);
   if (leading_zero_int(s)) fail(p, n, "leading zeros are not allowed");
-  if (fullmatch("^-?[0-9]+$", s)) return vint(p, strtoll(s, NULL, 10));
-  if (fullmatch("^-?[0-9]+\\.[0-9]+$", s)) return vfloat(p, strtod(s, NULL));
+  if (is_signed_digits(s)) return vint(p, strtoll(s, NULL, 10));
+  if (is_signed_decimal_simple(s)) return vfloat(p, strtod(s, NULL));
   fail(p, n, "invalid unix timestamp");
   return NULL;
 }
@@ -475,35 +692,35 @@ static int parse_duration_seconds(const char *s, double *out) {
 }
 
 static int is_ip(const char *s) {
-  if (fullmatch("^[0-9]{1,3}(\\.[0-9]{1,3}){3}$", s)) {
-    int a, b, c, d;
-    if (sscanf(s, "%d.%d.%d.%d", &a, &b, &c, &d) != 4) return 0;
-    if (a > 255 || b > 255 || c > 255 || d > 255) return 0;
-    char buf[32];
-    snprintf(buf, sizeof buf, "%d.%d.%d.%d", a, b, c, d);
-    return strcmp(buf, s) == 0;
+  if (strchr(s, ':') == NULL) {
+    uint8_t octets[4];
+    return parse_ipv4_octets(s, octets);
   }
-  if (strchr(s, ':')) {
-    if (strchr(s, '.')) return 0;
-    int parts = 0, empty = 0;
-    const char *cur = s;
-    while (1) {
-      const char *col = strchr(cur, ':');
-      size_t n = col ? (size_t)(col - cur) : strlen(cur);
-      parts++;
-      if (n == 0) empty++;
-      else {
-        if (n > 4) return 0;
-        for (size_t i = 0; i < n; i++) {
-          if (!isxdigit((unsigned char)cur[i])) return 0;
-        }
+  if (strchr(s, '.')) return 0;
+  int parts = 0, empty = 0;
+  const char *cur = s;
+  while (1) {
+    const char *col = strchr(cur, ':');
+    size_t n = col ? (size_t)(col - cur) : strlen(cur);
+    parts++;
+    if (n == 0) empty++;
+    else {
+      if (n > 4) return 0;
+      for (size_t i = 0; i < n; i++) {
+        if (!is_ascii_hex(cur[i])) return 0;
       }
-      if (!col) break;
-      cur = col + 1;
     }
-    return parts <= 8 && empty <= 2;
+    if (!col) break;
+    cur = col + 1;
   }
-  return 0;
+  return parts <= 8 && empty <= 2;
+}
+
+static int hexval(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
 }
 
 static int b64_val(int c) {
@@ -517,7 +734,7 @@ static int b64_val(int c) {
 
 static xun_value *parse_b64(parser *p, const char *g, int n) {
   size_t len = strlen(g);
-  char *s = areq(p, len + 1);
+  char *s = areq_align(p, len + 1, 1, 0);
   size_t sl = 0;
   for (size_t i = 0; i < len; i++) {
     if (!isspace((unsigned char)g[i])) s[sl++] = g[i];
@@ -525,7 +742,7 @@ static xun_value *parse_b64(parser *p, const char *g, int n) {
   s[sl] = 0;
   if (sl % 4 != 0) fail(p, n, "invalid base64");
   size_t outcap = sl / 4 * 3;
-  uint8_t *out = areq(p, outcap ? outcap : 1);
+  uint8_t *out = areq_align(p, outcap ? outcap : 1, 1, 0);
   size_t ol = 0;
   for (size_t i = 0; i < sl; i += 4) {
     int pad2 = s[i + 2] == '=';
@@ -557,22 +774,24 @@ static xun_value *apply_tag(parser *p, const char *tag, const char *glyph, int n
   if (strcmp(tag, "f") == 0) return parse_f(p, glyph, n);
   if (strcmp(tag, "x") == 0) {
     char *s = strip_underscores(p, glyph, n);
-    if (!fullmatch("^[0-9A-Fa-f]+$", s)) fail(p, n, "invalid hex");
+    if (!is_hex_str(s)) fail(p, n, "invalid hex");
     return vtagged(p, "x", glyph);
   }
   if (strcmp(tag, "xb") == 0) {
     size_t len = strlen(glyph);
-    char *s = areq(p, len + 1);
+    char *s = areq_align(p, len + 1, 1, 0);
     size_t sl = 0;
-    for (size_t i = 0; i < len; i++) if (glyph[i] != '_') s[sl++] = glyph[i];
-    s[sl] = 0;
-    if (!fullmatch("^[0-9A-Fa-f]*$", s) || sl % 2 != 0 || sl == 0) {
-      fail(p, n, "hex bytes must be an even number of digits");
+    for (size_t i = 0; i < len; i++) {
+      if (glyph[i] != '_') s[sl++] = glyph[i];
     }
-    uint8_t *out = areq(p, sl / 2);
+    s[sl] = 0;
+    if (sl == 0 || sl % 2 != 0) fail(p, n, "hex bytes must be an even number of digits");
+    uint8_t *out = areq_align(p, sl / 2, 1, 0);
     for (size_t i = 0; i < sl; i += 2) {
-      char byte_str[3] = { s[i], s[i + 1], 0 };
-      out[i / 2] = (uint8_t)strtoul(byte_str, NULL, 16);
+      int hi = hexval(s[i]);
+      int lo = hexval(s[i + 1]);
+      if (hi < 0 || lo < 0) fail(p, n, "hex bytes must be an even number of digits");
+      out[i / 2] = (uint8_t)((hi << 4) | lo);
     }
     xun_value *v = vnew(p, XUN_BYTES);
     v->u.bytes.data = out;
@@ -580,7 +799,7 @@ static xun_value *apply_tag(parser *p, const char *tag, const char *glyph, int n
     return v;
   }
   if (strcmp(tag, "o") == 0) {
-    if (!fullmatch("^[0-7]+$", glyph)) fail(p, n, "invalid octal");
+    if (!is_octal_str(glyph)) fail(p, n, "invalid octal");
     return vtagged(p, "o", glyph);
   }
   if (strcmp(tag, "b") == 0) {
@@ -589,25 +808,19 @@ static xun_value *apply_tag(parser *p, const char *tag, const char *glyph, int n
     fail(p, n, "boolean must be true or false");
   }
   if (strcmp(tag, "d") == 0) {
-    if (!fullmatch("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", glyph)) fail(p, n, "invalid date");
+    if (!is_date_str(glyph)) fail(p, n, "invalid date");
     return vtagged(p, "d", glyph);
   }
   if (strcmp(tag, "t") == 0) {
-    if (!fullmatch("^[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]+)?)?$", glyph)) fail(p, n, "invalid time");
+    if (!is_time_str(glyph)) fail(p, n, "invalid time");
     return vtagged(p, "t", glyph);
   }
   if (strcmp(tag, "dt") == 0) {
-    if (!fullmatch("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$", glyph)) {
-      fail(p, n, "datetime must include a timezone offset");
-    }
+    if (!is_datetime_str(glyph)) fail(p, n, "datetime must include a timezone offset");
     return vtagged(p, "dt", glyph);
   }
   if (strcmp(tag, "tz") == 0) {
-    if (strcmp(glyph, "Z") != 0 && strcmp(glyph, "UTC") != 0
-        && !fullmatch("^[+-][0-9]{2}:[0-9]{2}$", glyph)
-        && !fullmatch("^[A-Za-z_]+(/[A-Za-z0-9_+-]+)+$", glyph)) {
-      fail(p, n, "invalid time zone");
-    }
+    if (!is_tz_str(glyph)) fail(p, n, "invalid time zone");
     return vtagged(p, "tz", glyph);
   }
   if (strcmp(tag, "du") == 0) {
@@ -616,9 +829,7 @@ static xun_value *apply_tag(parser *p, const char *tag, const char *glyph, int n
     return vtagged(p, "du", glyph);
   }
   if (strcmp(tag, "sz") == 0) {
-    if (!fullmatch("^[0-9]+(\\.[0-9]+)?(B|KB|MB|GB|TB|PB|KiB|MiB|GiB|TiB|PiB)$", glyph)) {
-      fail(p, n, "invalid data size");
-    }
+    if (!is_size_str(glyph)) fail(p, n, "invalid data size");
     return vtagged(p, "sz", glyph);
   }
   if (strcmp(tag, "unix") == 0) {
@@ -626,13 +837,11 @@ static xun_value *apply_tag(parser *p, const char *tag, const char *glyph, int n
     return vtagged(p, "unix", glyph);
   }
   if (strcmp(tag, "ver") == 0) {
-    if (!fullmatch("^[0-9]+(\\.[0-9]+)*$", glyph)) fail(p, n, "invalid version");
+    if (!is_version_str(glyph)) fail(p, n, "invalid version");
     return vtagged(p, "ver", glyph);
   }
   if (strcmp(tag, "uuid") == 0) {
-    if (!fullmatch("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", glyph)) {
-      fail(p, n, "invalid uuid");
-    }
+    if (!is_uuid_str(glyph)) fail(p, n, "invalid uuid");
     return vtagged(p, "uuid", glyph);
   }
   if (strcmp(tag, "ip") == 0) {
@@ -676,10 +885,14 @@ static char *glyph_of(parser *p, xun_value *v, int line_no) {
   }
   if (v->kind == XUN_BOOL) return astrdup(p, v->u.b ? "true" : "false");
   if (v->kind == XUN_BYTES) {
-    char *out = areq(p, v->u.bytes.len * 2 + 1);
+    static const char hex_lower[] = "0123456789abcdef";
+    char *out = areq_align(p, v->u.bytes.len * 2 + 1, 1, 0);
     for (size_t i = 0; i < v->u.bytes.len; i++) {
-      snprintf(out + i * 2, 3, "%02x", v->u.bytes.data[i]);
+      uint8_t byte = v->u.bytes.data[i];
+      out[i * 2] = hex_lower[byte >> 4];
+      out[i * 2 + 1] = hex_lower[byte & 0x0f];
     }
+    out[v->u.bytes.len * 2] = 0;
     return out;
   }
   fail(p, line_no, "cannot stringify a collection as scalar glyph");
@@ -725,51 +938,59 @@ static int match_multiline(parser *p, const char *raw, char **out_closer, int *o
 
 static xun_value *read_multiline(parser *p, int parent_indent, const char *tag, const char *closer, int chomp, int line_no) {
   int base = parent_indent + 2;
-  char **parts = NULL;
+  size_t cap = 8;
   size_t nparts = 0;
+  char **parts = areq_raw(p, cap * sizeof(char *));
+  size_t *part_lens = areq_raw(p, cap * sizeof(size_t));
   while (peek(p)) {
     line *l = peek(p);
-    char *stripped = rstrip_space_tab(p, l->raw);
-    int ind = leading_spaces(l->raw);
-    char *content = stripped + ind;
-    char *closer_text = strip_trailing_comment(p, content);
-    if (!l->blank && ind == parent_indent && strcmp(closer_text, closer) == 0) {
+    if (!l->blank && l->indent == parent_indent && strcmp(l->code, closer) == 0) {
       p->i++;
       size_t total = 2; /* room for possible clip '\n' + NUL */
-      for (size_t j = 0; j < nparts; j++) total += strlen(parts[j]) + 1;
-      char *s = areq(p, total);
-      s[0] = 0;
+      for (size_t j = 0; j < nparts; j++) total += part_lens[j] + 1;
+      char *s = areq_align(p, total, 1, 0);
+      size_t pos = 0;
       for (size_t j = 0; j < nparts; j++) {
-        strcat(s, parts[j]);
-        if (j + 1 < nparts) strcat(s, "\n");
+        if (part_lens[j] > 0) {
+          memcpy(s + pos, parts[j], part_lens[j]);
+          pos += part_lens[j];
+        }
+        if (j + 1 < nparts) s[pos++] = '\n';
       }
       if (chomp == CHOMP_STRIP) {
-        size_t sl = strlen(s);
-        while (sl > 0 && s[sl - 1] == '\n') s[--sl] = 0;
+        while (pos > 0 && s[pos - 1] == '\n') pos--;
       } else if (chomp == CHOMP_CLIP) {
-        size_t sl = strlen(s);
-        if (sl > 0 && s[sl - 1] != '\n') {
-          s[sl] = '\n';
-          s[sl + 1] = 0;
-        }
+        if (pos > 0 && s[pos - 1] != '\n') s[pos++] = '\n';
       }
+      s[pos] = 0;
       if (tag && strcmp(tag, "s") != 0) return apply_tag(p, tag, s, line_no);
-      return vstr(p, s);
+      xun_value *v = vnew(p, XUN_STRING);
+      v->u.str = s;
+      return v;
+    }
+    if (nparts == cap) {
+      size_t ncap = cap * 2;
+      char **np = areq_raw(p, ncap * sizeof(char *));
+      size_t *nl = areq_raw(p, ncap * sizeof(size_t));
+      memcpy(np, parts, nparts * sizeof(char *));
+      memcpy(nl, part_lens, nparts * sizeof(size_t));
+      parts = np;
+      part_lens = nl;
+      cap = ncap;
     }
     if (l->blank) {
-      char **np = realloc(parts, (nparts + 1) * sizeof(char *));
-      if (!np) fail(p, 0, "out of memory");
-      parts = np;
-      parts[nparts++] = astrdup(p, "");
+      parts[nparts] = "";
+      part_lens[nparts] = 0;
+      nparts++;
       p->i++;
       continue;
     }
-    if (ind < base && !l->blank) fail(p, l->n, "multiline body must indent +2, or close at opener indent");
+    if (l->indent < base) fail(p, l->n, "multiline body must indent +2, or close at opener indent");
     if (strchr(l->raw, '\t')) fail(p, l->n, "tab is not allowed");
-    char **np = realloc(parts, (nparts + 1) * sizeof(char *));
-    if (!np) fail(p, 0, "out of memory");
-    parts = np;
-    parts[nparts++] = astrdup(p, l->raw + base);
+    char *body_line = l->raw + base;
+    parts[nparts] = body_line;
+    part_lens[nparts] = strlen(body_line);
+    nparts++;
     p->i++;
   }
   fail(p, line_no, "unclosed multiline block");
@@ -842,10 +1063,8 @@ static xun_value *parse_tagged(parser *p, const char *raw, int parent_indent, in
           list_push(p, arr, apply_tag(p, tag, piece_copy, line_no));
         }
       }
-      free(pieces);
       return arr;
     }
-    free(pieces);
     char *save = NULL;
     char *tok = strtok_r(inner, ",", &save);
     while (tok) {
@@ -899,10 +1118,8 @@ static xun_value *parse_value(parser *p, const char *raw, int parent_indent, int
         char *piece_copy = astrndup(p, t, tlen2);
         list_push(p, arr, parse_inline_dict(p, piece_copy, line_no));
       }
-      free(pieces);
       return arr;
     }
-    free(pieces);
   }
   if (strcmp(stripped, "[]") == 0) return vlist(p);
   if (strcmp(stripped, "{}") == 0) return vdict(p);
@@ -1083,16 +1300,15 @@ static xun_value *parse_list(parser *p, int indent, int depth, const char *item_
 }
 
 /* RFC-0002: split a string by top-level commas, respecting brace and quote nesting.
-   Returns an array of malloc'd strings (caller frees with free()). */
+   Allocates parts and slices in the bump arena so nothing can leak on error or longjmp. */
 static void split_top_level_commas(parser *p, const char *inner, char ***out_parts, size_t *out_count) {
-  (void)p;
   size_t cap = 4;
   size_t n = 0;
-  char **parts = malloc(cap * sizeof(char *));
-  if (!parts) return;
+  char **parts = areq_raw(p, cap * sizeof(char *));
   size_t start = 0;
   int brace = 0, bracket = 0, in_quote = 0, escape = 0;
-  for (size_t i = 0; inner[i]; i++) {
+  size_t i = 0;
+  for (; inner[i]; i++) {
     char c = inner[i];
     if (escape) { escape = 0; continue; }
     if (in_quote) {
@@ -1106,13 +1322,25 @@ static void split_top_level_commas(parser *p, const char *inner, char ***out_par
     if (c == '[') { bracket++; continue; }
     if (c == ']') { bracket--; continue; }
     if (c == ',' && brace == 0 && bracket == 0) {
-      if (n == cap) { cap *= 2; parts = realloc(parts, cap * sizeof(char *)); }
-      parts[n++] = strndup(inner + start, i - start);
+      if (n == cap) {
+        size_t ncap = cap * 2;
+        char **np = areq_raw(p, ncap * sizeof(char *));
+        memcpy(np, parts, n * sizeof(char *));
+        parts = np;
+        cap = ncap;
+      }
+      parts[n++] = astrndup(p, inner + start, i - start);
       start = i + 1;
     }
   }
-  if (n == cap) { cap *= 2; parts = realloc(parts, cap * sizeof(char *)); }
-  parts[n++] = strndup(inner + start, strlen(inner) - start);
+  if (n == cap) {
+    size_t ncap = cap * 2;
+    char **np = areq_raw(p, ncap * sizeof(char *));
+    memcpy(np, parts, n * sizeof(char *));
+    parts = np;
+    cap = ncap;
+  }
+  parts[n++] = astrndup(p, inner + start, i - start);
   *out_parts = parts;
   *out_count = n;
 }
@@ -1239,7 +1467,6 @@ static xun_value *parse_inline_dict(parser *p, const char *text, int line_no) {
     }
     dict_put(p, obj, key_raw, val);
   }
-  free(pieces);
   return obj;
 }
 
@@ -1249,7 +1476,10 @@ static line *split_lines(parser *p, const char *source, size_t *out_n) {
     *out_n = 0;
     return NULL;
   }
-  line *lines = NULL;
+  size_t cap = 64;
+  line *lines = malloc(cap * sizeof(line));
+  if (!lines) fail(p, 0, "out of memory");
+  p->lines = lines;
   size_t count = 0;
   int n = 1;
   size_t start = 0;
@@ -1265,9 +1495,13 @@ static line *split_lines(parser *p, const char *source, size_t *out_n) {
     char *text = rstrip_space_tab(p, raw + ind);
     char *code = strip_trailing_comment(p, text);
     line l = { raw, ind, text, code, n, text[0] == 0 };
-    line *nl = realloc(lines, (count + 1) * sizeof(line));
-    if (!nl) fail(p, 0, "out of memory");
-    lines = nl;
+    if (count == cap) {
+      cap *= 2;
+      line *nl = realloc(lines, cap * sizeof(line));
+      if (!nl) fail(p, 0, "out of memory");
+      lines = nl;
+      p->lines = lines;
+    }
     lines[count++] = l;
     n++;
     start = i + 1;
@@ -1285,17 +1519,13 @@ int xun_parse(const char *source, xun_value **out, xun_error *err) {
     if (err) { err->line = 0; snprintf(err->message, sizeof err->message, "document exceeds 1MB"); }
     return -1;
   }
-  if (strchr(source, '\0') && strlen(source) != 0) {
-    /* check for embedded NUL if length check allows */
-  }
   arena a = {0};
   parser p = {0};
   p.err = err;
   p.a = &a;
   if (setjmp(p.jmp) != 0) {
     if (p.lines) free(p.lines);
-    for (size_t i = 0; i < a.n; i++) free(a.p[i]);
-    free(a.p);
+    arena_free_all(&a);
     free(p.open_blocks_indent);
     free(p.open_blocks_key);
     return -1;
@@ -1321,6 +1551,10 @@ int xun_parse(const char *source, xun_value **out, xun_error *err) {
     free(p.lines);
     p.lines = NULL;
   }
+  free(p.open_blocks_indent);
+  p.open_blocks_indent = NULL;
+  free(p.open_blocks_key);
+  p.open_blocks_key = NULL;
   /* Save arena handle in root so xun_free can free all allocations */
   arena *saved = malloc(sizeof(arena));
   *saved = a;
@@ -1360,8 +1594,7 @@ int xun_parse_file(const char *path, xun_value **out, xun_error *err) {
 void xun_free(xun_value *v) {
   if (!v || !v->arena) return;
   arena *a = (arena *)v->arena;
-  for (size_t i = 0; i < a->n; i++) free(a->p[i]);
-  free(a->p);
+  arena_free_all(a);
   free(a);
 }
 
@@ -1380,20 +1613,43 @@ static void buf_init(str_buf *b) {
   if (b->data) b->data[0] = 0;
 }
 
-static void buf_append_str(str_buf *b, const char *s) {
-  if (!s) return;
-  size_t slen = strlen(s);
-  while (b->len + slen + 1 >= b->cap) {
-    b->cap *= 2;
-    b->data = realloc(b->data, b->cap);
-  }
+static void buf_reserve(str_buf *b, size_t extra) {
+  if (b->len + extra + 1 <= b->cap) return;
+  size_t ncap = b->cap ? b->cap : 256;
+  while (b->len + extra + 1 > ncap) ncap *= 2;
+  b->data = realloc(b->data, ncap);
+  b->cap = ncap;
+}
+
+static void buf_append_mem(str_buf *b, const char *s, size_t slen) {
+  if (!s || slen == 0) return;
+  buf_reserve(b, slen);
   memcpy(b->data + b->len, s, slen);
   b->len += slen;
   b->data[b->len] = 0;
 }
 
+static void buf_append_str(str_buf *b, const char *s) {
+  if (!s) return;
+  buf_append_mem(b, s, strlen(s));
+}
+
+static void buf_append_char(str_buf *b, char c) {
+  buf_reserve(b, 1);
+  b->data[b->len++] = c;
+  b->data[b->len] = 0;
+}
+
 static void buf_append_indent(str_buf *b, int depth) {
-  for (int i = 0; i < depth; i++) buf_append_str(b, "  ");
+  static const char spaces[129] =
+      "                                                                "
+      "                                                                ";
+  size_t need = (size_t)depth * 2;
+  while (need > 0) {
+    size_t chunk = need > 128 ? 128 : need;
+    buf_append_mem(b, spaces, chunk);
+    need -= chunk;
+  }
 }
 
 static int is_ascii_ws(char c) {
@@ -1486,24 +1742,25 @@ static int needs_quoted_glyph(const char *s) {
 }
 
 static void buf_append_quoted_glyph(str_buf *b, const char *s) {
-  buf_append_str(b, "\"");
+  buf_append_char(b, '"');
+  const char *seg = s;
   for (const char *c = s; *c; c++) {
-    if (*c == '\\') buf_append_str(b, "\\\\");
-    else if (*c == '"') buf_append_str(b, "\\\"");
-    else {
-      char tmp[2] = {*c, 0};
-      buf_append_str(b, tmp);
+    if (*c == '\\' || *c == '"') {
+      if (c > seg) buf_append_mem(b, seg, (size_t)(c - seg));
+      buf_append_mem(b, *c == '\\' ? "\\\\" : "\\\"", 2);
+      seg = c + 1;
     }
   }
-  buf_append_str(b, "\"");
+  if (*seg) buf_append_str(b, seg);
+  buf_append_char(b, '"');
 }
 
 static void buf_append_string_glyph(str_buf *b, const char *s) {
-  if (needs_string_tag(s)) buf_append_str(b, " !s ");
-  else buf_append_str(b, " ");
+  if (needs_string_tag(s)) buf_append_mem(b, " !s ", 4);
+  else buf_append_char(b, ' ');
   if (needs_quoted_glyph(s)) buf_append_quoted_glyph(b, s);
   else buf_append_str(b, s);
-  buf_append_str(b, "\n");
+  buf_append_char(b, '\n');
 }
 
 /* Encode a multi-line string/tagged body with `|` opener and closer at `depth`. */
@@ -1514,52 +1771,47 @@ static void buf_append_multiline_body(str_buf *b, int depth, const char *s) {
     size_t line_len = nl ? (size_t)(nl - cur) : strlen(cur);
     if (line_len > 0 && cur[line_len - 1] == '\r') line_len--;
     buf_append_indent(b, depth + 1);
-    for (size_t k = 0; k < line_len; k++) {
-      char tmp[2] = {cur[k], 0};
-      buf_append_str(b, tmp);
-    }
-    buf_append_str(b, "\n");
+    buf_append_mem(b, cur, line_len);
+    buf_append_char(b, '\n');
     if (!nl) break;
     cur = nl + 1;
   }
   buf_append_indent(b, depth);
-  buf_append_str(b, "|\n");
+  buf_append_mem(b, "|\n", 2);
 }
 
-/* Parse a quoted string prefix; sets *out_end to index after the closing quote. */
+/* Parse a quoted string prefix using a 2-pass bump-arena scan (zero heap malloc/longjmp leak). */
 static char *parse_quoted_prefix(parser *p, const char *raw, int line_no, size_t *out_end) {
   if (raw[0] != '"') fail(p, line_no, "quoted string must start with '\"'");
-  str_buf out;
-  buf_init(&out);
+  size_t out_len = 0;
+  size_t close_idx = 0;
+  int closed = 0;
   for (size_t i = 1; raw[i]; i++) {
     char ch = raw[i];
     if (ch == '\\') {
-      if (!raw[i + 1]) {
-        free(out.data);
-        fail(p, line_no, "unclosed escape in quoted string");
-      }
+      if (!raw[i + 1]) fail(p, line_no, "unclosed escape in quoted string");
       char nxt = raw[++i];
-      if (nxt == '\\' || nxt == '"') {
-        char tmp[2] = {nxt, 0};
-        buf_append_str(&out, tmp);
-      } else {
-        free(out.data);
-        fail(p, line_no, "invalid escape in quoted string");
-      }
+      if (nxt != '\\' && nxt != '"') fail(p, line_no, "invalid escape in quoted string");
+      out_len++;
       continue;
     }
     if (ch == '"') {
-      char *res = astrdup(p, out.data ? out.data : "");
-      free(out.data);
-      if (out_end) *out_end = i + 1;
-      return res;
+      close_idx = i;
+      closed = 1;
+      break;
     }
-    char tmp[2] = {ch, 0};
-    buf_append_str(&out, tmp);
+    out_len++;
   }
-  free(out.data);
-  fail(p, line_no, "unclosed quoted string");
-  return NULL;
+  if (!closed) fail(p, line_no, "unclosed quoted string");
+  char *res = areq_align(p, out_len + 1, 1, 0);
+  size_t pos = 0;
+  for (size_t i = 1; i < close_idx; i++) {
+    if (raw[i] == '\\') i++;
+    res[pos++] = raw[i];
+  }
+  res[pos] = 0;
+  if (out_end) *out_end = close_idx + 1;
+  return res;
 }
 
 static char *parse_quoted_string(parser *p, const char *raw, int line_no) {
@@ -1650,13 +1902,17 @@ static int encode_scalar_body(const xun_value *val, int depth, str_buf *b, const
     return 0;
   }
   if (val->kind == XUN_BYTES) {
-    buf_append_str(b, " !xb ");
-    for (size_t j = 0; j < val->u.bytes.len; j++) {
-      char h[3];
-      snprintf(h, sizeof h, "%02X", val->u.bytes.data[j]);
-      buf_append_str(b, h);
+    static const char hex_upper[] = "0123456789ABCDEF";
+    buf_append_mem(b, " !xb ", 5);
+    size_t blen = val->u.bytes.len;
+    buf_reserve(b, blen * 2 + 1);
+    for (size_t j = 0; j < blen; j++) {
+      uint8_t byte = val->u.bytes.data[j];
+      b->data[b->len++] = hex_upper[byte >> 4];
+      b->data[b->len++] = hex_upper[byte & 0x0f];
     }
-    buf_append_str(b, "\n");
+    b->data[b->len++] = '\n';
+    b->data[b->len] = 0;
     return 0;
   }
   if (val->kind == XUN_TAGGED) {
@@ -1760,10 +2016,12 @@ int xun_parse_size_bytes(const char *s, uint64_t *out_bytes) {
   else if (strcmp(end, "MB") == 0) mult = 1000000ULL;
   else if (strcmp(end, "GB") == 0) mult = 1000000000ULL;
   else if (strcmp(end, "TB") == 0) mult = 1000000000000ULL;
+  else if (strcmp(end, "PB") == 0) mult = 1000000000000000ULL;
   else if (strcmp(end, "KiB") == 0) mult = 1024ULL;
   else if (strcmp(end, "MiB") == 0) mult = 1024ULL * 1024ULL;
   else if (strcmp(end, "GiB") == 0) mult = 1024ULL * 1024ULL * 1024ULL;
   else if (strcmp(end, "TiB") == 0) mult = 1024ULL * 1024ULL * 1024ULL * 1024ULL;
+  else if (strcmp(end, "PiB") == 0) mult = 1024ULL * 1024ULL * 1024ULL * 1024ULL * 1024ULL;
   else return -1;
   *out_bytes = (uint64_t)(val * (double)mult);
   return 0;
@@ -1791,13 +2049,6 @@ int xun_parse_version_parts(const char *s, int *out_parts, size_t max_parts, siz
   return 0;
 }
 
-static int hexval(char c) {
-  if (c >= '0' && c <= '9') return c - '0';
-  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-  return -1;
-}
-
 int xun_parse_uuid(const char *s, uint8_t out[16]) {
   if (!s || !out) return -1;
   if (strlen(s) != 36) return -1;
@@ -1817,17 +2068,9 @@ int xun_parse_uuid(const char *s, uint8_t out[16]) {
 int xun_parse_ip(const char *s, uint8_t out[16], int *out_is_v6) {
   if (!s || !out) return -1;
   if (strchr(s, ':') == NULL) {
-    int a, b, c, d;
-    char buf[32];
-    if (!fullmatch("^[0-9]{1,3}(\\.[0-9]{1,3}){3}$", s)) return -1;
-    if (sscanf(s, "%d.%d.%d.%d", &a, &b, &c, &d) != 4) return -1;
-    if (a > 255 || b > 255 || c > 255 || d > 255) return -1;
-    snprintf(buf, sizeof buf, "%d.%d.%d.%d", a, b, c, d);
-    if (strcmp(buf, s) != 0) return -1;
-    out[0] = (uint8_t)a;
-    out[1] = (uint8_t)b;
-    out[2] = (uint8_t)c;
-    out[3] = (uint8_t)d;
+    uint8_t v4[4];
+    if (!parse_ipv4_octets(s, v4)) return -1;
+    memcpy(out, v4, 4);
     if (out_is_v6) *out_is_v6 = 0;
     return 0;
   }
@@ -1890,6 +2133,20 @@ int xun_parse_ip(const char *s, uint8_t out[16], int *out_is_v6) {
   return 0;
 }
 
+static int strip_underscores_buf(const char *g, char *stack_buf, size_t stack_cap, char **out_heap, size_t *out_len) {
+  size_t len = strlen(g);
+  char *buf = len < stack_cap ? stack_buf : malloc(len + 1);
+  if (!buf) return -1;
+  size_t j = 0;
+  for (size_t i = 0; i < len; i++) {
+    if (g[i] != '_') buf[j++] = g[i];
+  }
+  buf[j] = 0;
+  *out_heap = buf == stack_buf ? NULL : buf;
+  *out_len = j;
+  return 0;
+}
+
 /* toNumber()-style integer conversion for !o / !x / !unix tagged values and
    native ints. Glyphs keep their original form on decode; this helper yields
    the integer they represent. */
@@ -1903,52 +2160,32 @@ int xun_to_int(const xun_value *v, int64_t *out) {
   const char *tag = v->u.tagged.tag;
   const char *g = v->u.tagged.value;
   if (strcmp(tag, "o") == 0) {
-    if (!g[0] || !fullmatch("^[0-7]+$", g)) return -1;
+    if (!is_octal_str(g)) return -1;
     *out = (int64_t)strtoll(g, NULL, 8);
     return 0;
   }
   if (strcmp(tag, "x") == 0) {
-    size_t len = strlen(g);
-    char *s = malloc(len + 1);
-    if (!s) return -1;
+    char stack_buf[128];
+    char *heap_buf = NULL;
     size_t j = 0;
-    for (size_t i = 0; i < len; i++) {
-      if (g[i] != '_') s[j++] = g[i];
-    }
-    s[j] = 0;
-    int ok = j > 0 && fullmatch("^[0-9A-Fa-f]+$", s);
+    if (strip_underscores_buf(g, stack_buf, sizeof stack_buf, &heap_buf, &j) != 0) return -1;
+    const char *s = heap_buf ? heap_buf : stack_buf;
+    int ok = j > 0 && is_hex_str(s);
     if (ok) *out = (int64_t)strtoull(s, NULL, 16);
-    free(s);
+    free(heap_buf);
     return ok ? 0 : -1;
   }
-  if (strcmp(tag, "unix") == 0) {
-    size_t len = strlen(g);
-    char *s = malloc(len + 1);
-    if (!s) return -1;
+  if (strcmp(tag, "unix") == 0 || strcmp(tag, "n") == 0 || strcmp(tag, "i") == 0) {
+    char stack_buf[128];
+    char *heap_buf = NULL;
     size_t j = 0;
-    for (size_t i = 0; i < len; i++) {
-      if (g[i] != '_') s[j++] = g[i];
-    }
-    s[j] = 0;
-    int ok = fullmatch("^-?[0-9]+$", s) && !(s[0] == '0' && s[1] && isdigit((unsigned char)s[1]))
-             && !(s[0] == '-' && s[1] == '0' && s[2] && isdigit((unsigned char)s[2]));
+    if (strip_underscores_buf(g, stack_buf, sizeof stack_buf, &heap_buf, &j) != 0) return -1;
+    const char *s = heap_buf ? heap_buf : stack_buf;
+    int ok = is_signed_digits(s)
+             && !(s[0] == '0' && s[1] && is_ascii_digit(s[1]))
+             && !(s[0] == '-' && s[1] == '0' && s[2] && is_ascii_digit(s[2]));
     if (ok) *out = (int64_t)strtoll(s, NULL, 10);
-    free(s);
-    return ok ? 0 : -1;
-  }
-  if (strcmp(tag, "n") == 0 || strcmp(tag, "i") == 0) {
-    size_t len = strlen(g);
-    char *s = malloc(len + 1);
-    if (!s) return -1;
-    size_t j = 0;
-    for (size_t i = 0; i < len; i++) {
-      if (g[i] != '_') s[j++] = g[i];
-    }
-    s[j] = 0;
-    int ok = fullmatch("^-?[0-9]+$", s) && !(s[0] == '0' && s[1] && isdigit((unsigned char)s[1]))
-             && !(s[0] == '-' && s[1] == '0' && s[2] && isdigit((unsigned char)s[2]));
-    if (ok) *out = (int64_t)strtoll(s, NULL, 10);
-    free(s);
+    free(heap_buf);
     return ok ? 0 : -1;
   }
   return -1;
