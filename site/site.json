@@ -20,8 +20,8 @@
     "zh": "XU<span class=\"accent\">N</span>"
   },
   "tagline": {
-    "en": "A modern configuration notation designed for human readability and unambiguous machine parsing: unquoted by default, explicit !tag types, and strict 2-space indentation.",
-    "zh": "为人编写、为机器解析而设计的现代配置记法：默认不加引号，类型由 !tag 显式标出，每层严格 2 格缩进，零隐式推断陷阱。"
+    "en": "Unquoted modern config notation with explicit !tag types, strict 2-space indent, and 7 official SDKs.",
+    "zh": "无引号现代配置记法：显式 !tag 类型、严格 2 格缩进、零隐式转换陷阱。"
   },
   "og_badges": ["Zero Coercion", "20 Built-In !tags", "7 Language SDKs", "Live Validator"],
   "mark_path": "/assets/xu_classic.svg",
@@ -34,42 +34,84 @@
   ],
   "ctas": [
     { "href": "/playground/", "label": { "en": "Try Live Validator", "zh": "在线校验与转换" } },
-    { "href": "/docs/spec/", "label": { "en": "Read Full Spec", "zh": "阅读完整规范" } },
-    { "href": "/sdks/", "label": { "en": "7 Language SDKs", "zh": "7 语言实现" } },
-    { "href": "https://github.com/xulang-org/xun", "label": { "en": "GitHub", "zh": "GitHub 仓库" } }
+    { "href": "/docs/spec/", "label": { "en": "Read Spec", "zh": "规范全文" } }
   ],
+  "showcase": {
+    "type": "xun_compare",
+    "cases": [
+      {
+        "label": { "en": "Norway 陷阱", "zh": "Norway 陷阱" },
+        "yaml_badge": { "en": "Coerced to Bool!", "zh": "被暗转成布尔值!" },
+        "yaml_code": "region: NO\nenabled: yes\ncode: on",
+        "yaml_out": { "en": "{ region: false, enabled: true, code: true }", "zh": "{ region: false, enabled: true, code: true }" },
+        "xun_badge": { "en": "100% Pure String", "zh": "始终保持字符串" },
+        "xun_code": "region: NO\nenabled: !b true\ncode: on",
+        "xun_out": { "en": "{ region: \"NO\", enabled: true, code: \"on\" }", "zh": "{ region: \"NO\", enabled: true, code: \"on\" }" }
+      },
+      {
+        "label": { "en": "版本号精度", "zh": "版本号精度" },
+        "yaml_badge": { "en": "Trailing Zero Lost!", "zh": "末尾零被截断!" },
+        "yaml_code": "python: 3.10\noct_mode: 0755\nhex_id: 12e4",
+        "yaml_out": { "en": "{ python: 3.1, oct_mode: 755, hex_id: 120000 }", "zh": "{ python: 3.1, oct_mode: 755, hex_id: 120000 }" },
+        "xun_badge": { "en": "Explicit !ver / !o", "zh": "显式 !ver / !o" },
+        "xun_code": "python: !ver 3.10\noct_mode: !o 755\nhex_id: 12e4",
+        "xun_out": { "en": "{ python: SemVer(3.10), oct_mode: 0o755, hex_id: \"12e4\" }", "zh": "{ python: SemVer(3.10), oct_mode: 0o755, hex_id: \"12e4\" }" }
+      },
+      {
+        "label": { "en": "领域单位标签", "zh": "领域单位标签" },
+        "yaml_badge": { "en": "Untyped Strings", "zh": "无类型纯文本" },
+        "yaml_code": "bind: \"::1\"\ntimeout: \"30s\"\nlimit: \"10MiB\"\nmask: \"FF00AA\"",
+        "yaml_out": { "en": "App must manually validate & parse all 4 fields", "zh": "应用代码需手写 4 套解析与校验" },
+        "xun_badge": { "en": "20 Built-In !tags", "zh": "20 个内置 !tag" },
+        "xun_code": "bind: !ip ::1\ntimeout: !du 30s\nlimit: !sz 10MiB\nmask: !xb FF00AA",
+        "xun_out": { "en": "IPv6(::1) · Duration(30s) · Size(10MiB) · Bytes", "zh": "IPv6(::1) · 时长(30s) · 容量(10MiB) · 字节" }
+      },
+      {
+        "label": { "en": "块闭合标记", "zh": "块闭合标记" },
+        "yaml_badge": { "en": "Indentation Drift", "zh": "缩进错位静音吞并" },
+        "yaml_code": "server:\n  port: 8080\nfeatures:\n    flag: true",
+        "yaml_out": { "en": "Nested tab/4-space paste silently corrupts parent structure", "zh": "Tab 或 4 空格粘贴破坏父子层级" },
+        "xun_badge": { "en": "2-Space + RFC-0001", "zh": "2 格缩进 + end" },
+        "xun_code": "server:\n  port: !n 8080\nend\nfeatures: { flag: !b true }",
+        "xun_out": { "en": "Unambiguous scope + compact {k: v} literals (RFC-0002)", "zh": "显式 end 边界 + RFC-0002 紧凑内联" }
+      }
+    ]
+  },
   "metrics": [
-    { "value": "0", "label": { "en": "Implicit Type Coercions", "zh": "零隐式类型推断" } },
-    { "value": "20", "label": { "en": "Built-In Domain !tags", "zh": "内置领域标签" } },
-    { "value": "7", "label": { "en": "Official Conformance SDKs", "zh": "官方跨语言实现" } },
+    { "value": "0", "label": { "en": "Implicit Coercions", "zh": "零隐式转换" } },
+    { "value": "20", "label": { "en": "Built-In !tags", "zh": "内置类型标签" } },
+    { "value": "7", "label": { "en": "Official SDKs", "zh": "官方语言库" } },
     { "value": "2-Space", "label": { "en": "Strict Indentation", "zh": "严格两格缩进" } }
   ],
   "cards": [
     {
-      "kicker": { "en": "Zero Coercion", "zh": "零隐式转换" },
-      "title": { "en": "No Norway Problem", "zh": "彻底告别 Norway 陷阱" },
+      "kicker": { "en": "Zero Coercion", "zh": "零隐式陷阱" },
+      "title": { "en": "Unquoted Strings by Default", "zh": "默认纯文本零猜测" },
       "body_html": {
-        "en": "Untagged scalars are 100% pure strings. <code>country: NO</code> stays <code>\"NO\"</code>, and <code>!ver 3.10</code> never turns into float <code>3.1</code>.",
-        "zh": "未标注标量一律是纯字符串：<code>country: NO</code> 永远保持 <code>\"NO\"</code>，<code>!ver 3.10</code> 绝不会被吞成浮点 <code>3.1</code>。"
+        "en": "<code>NO</code> stays <code>\"NO\"</code>; <code>!ver 3.10</code> stays <code>SemVer</code> instead of float.",
+        "zh": "无标注值一律纯文本，类型必须显式写出 <code>!tag</code>。"
       },
+      "tags": ["Zero Coercion", "CRLF Safe"],
       "href": "/docs/spec/"
     },
     {
-      "kicker": { "en": "20 Core Tags", "zh": "20 核心类型标签" },
-      "title": { "en": "Rich Domain Types", "zh": "内置版本、IP、时长与尺寸" },
+      "kicker": { "en": "Domain !tags", "zh": "领域类型" },
+      "title": { "en": "20 Native Configuration Tags", "zh": "内置版本、IP 与容量" },
       "body_html": {
-        "en": "Native <code>!n</code>, <code>!b</code>, <code>!ver</code>, <code>!ip</code>, <code>!du</code> (<code>30s</code>), <code>!sz</code> (<code>10MiB</code>), <code>!xb</code>, <code>!o</code>, timestamps, and custom tags.",
-        "zh": "原生支持整数、布尔、语义版本、IP 地址、时长 <code>30s</code>、容量 <code>10MiB</code>、十六进制字节、八进制权限与自定义标签。"
+        "en": "Built-in <code>!n</code>, <code>!b</code>, <code>!ver</code>, <code>!ip</code>, <code>!du</code>, <code>!sz</code>, <code>!xb</code>, and <code>!o</code>.",
+        "zh": "原生支持整数、布尔、SemVer、IP、时长、容量与权限字节。"
       },
+      "tags": ["!ver", "!ip", "!du / !sz"],
       "href": "/docs/spec/"
     },
     {
-      "kicker": { "en": "7 Implementations", "zh": "7 语言一致实现" },
-      "title": { "en": "Cross-Language Conformance", "zh": "共享测试套件严格对齐" },
+      "kicker": { "en": "7 Languages", "zh": "7 语言库" },
+      "title": { "en": "Shared Conformance Suite", "zh": "全官方跨语言一致" },
       "body_html": {
-        "en": "Official libraries and shared <code>testdata/</code> suite across <strong>Xu</strong>, <strong>Rust</strong>, <strong>Go</strong>, <strong>C</strong> (ASan), <strong>Python</strong>, <strong>JS</strong>, and <strong>Java</strong>.",
-        "zh": "在 <strong>Xu</strong>、<strong>Rust</strong>、<strong>Go</strong>、<strong>C</strong>、<strong>Python</strong>、<strong>JavaScript</strong> 与 <strong>Java</strong> 间通过同一份一致性测试集。"
+        "en": "Verified libraries for Xu, Rust, Go, C (ASan), Python, JS, and Java.",
+        "zh": "Xu、Rust、Go、C、Python、JS、Java 通过同一套 <code>testdata/</code> 测试。"
       },
+      "tags": ["Xu / Rust / Go", "C / Py / JS / Java"],
       "href": "/sdks/"
     }
   ],
