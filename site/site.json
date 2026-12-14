@@ -1,0 +1,130 @@
+{
+  "id": "xun",
+  "name": "XUN",
+  "domain": "https://xun.xulang.org",
+  "repo": "https://github.com/xulang-org/xun",
+  "version": "0.2.0-dev",
+  "category": "standard",
+  "status": "active",
+  "accent_dark": "#34D399",
+  "short_title": {
+    "en": "X Unquoted Notation (.xun)",
+    "zh": "无引号现代配置记法 (.xun)"
+  },
+  "eyebrow": {
+    "en": ".xun · application/xun · X Unquoted Notation · v{{version}}",
+    "zh": ".xun · application/xun · 无引号配置记法 · v{{version}}"
+  },
+  "headline_html": {
+    "en": "XU<span class=\"accent\">N</span>",
+    "zh": "XU<span class=\"accent\">N</span>"
+  },
+  "tagline": {
+    "en": "A modern configuration notation designed for human readability and unambiguous machine parsing: unquoted by default, explicit !tag types, and strict 2-space indentation.",
+    "zh": "为人编写、为机器解析而设计的现代配置记法：默认不加引号，类型由 !tag 显式标出，每层严格 2 格缩进，零隐式推断陷阱。"
+  },
+  "og_badges": ["Zero Coercion", "20 Built-In !tags", "7 Language SDKs", "Live Validator"],
+  "mark_path": "/assets/xu_classic.svg",
+  "favicon_path": "/assets/favicon.svg",
+  "nav": [
+    { "href": "/", "label": { "en": "Overview", "zh": "概览" } },
+    { "href": "/docs/", "label": { "en": "Spec & RFCs", "zh": "规范与 RFC" } },
+    { "href": "/sdks/", "label": { "en": "7 SDKs", "zh": "7 语言库" } },
+    { "href": "/playground/", "label": { "en": "Validator", "zh": "在线校验器" } }
+  ],
+  "ctas": [
+    { "href": "/playground/", "label": { "en": "Try Live Validator", "zh": "在线校验与转换" } },
+    { "href": "/docs/spec/", "label": { "en": "Read Full Spec", "zh": "阅读完整规范" } },
+    { "href": "/sdks/", "label": { "en": "7 Language SDKs", "zh": "7 语言实现" } },
+    { "href": "https://github.com/xulang-org/xun", "label": { "en": "GitHub", "zh": "GitHub 仓库" } }
+  ],
+  "metrics": [
+    { "value": "0", "label": { "en": "Implicit Type Coercions", "zh": "零隐式类型推断" } },
+    { "value": "20", "label": { "en": "Built-In Domain !tags", "zh": "内置领域标签" } },
+    { "value": "7", "label": { "en": "Official Conformance SDKs", "zh": "官方跨语言实现" } },
+    { "value": "2-Space", "label": { "en": "Strict Indentation", "zh": "严格两格缩进" } }
+  ],
+  "cards": [
+    {
+      "kicker": { "en": "Zero Coercion", "zh": "零隐式转换" },
+      "title": { "en": "No Norway Problem", "zh": "彻底告别 Norway 陷阱" },
+      "body_html": {
+        "en": "Untagged scalars are 100% pure strings. <code>country: NO</code> stays <code>\"NO\"</code>, and <code>!ver 3.10</code> never turns into float <code>3.1</code>.",
+        "zh": "未标注标量一律是纯字符串：<code>country: NO</code> 永远保持 <code>\"NO\"</code>，<code>!ver 3.10</code> 绝不会被吞成浮点 <code>3.1</code>。"
+      },
+      "href": "/docs/spec/"
+    },
+    {
+      "kicker": { "en": "20 Core Tags", "zh": "20 核心类型标签" },
+      "title": { "en": "Rich Domain Types", "zh": "内置版本、IP、时长与尺寸" },
+      "body_html": {
+        "en": "Native <code>!n</code>, <code>!b</code>, <code>!ver</code>, <code>!ip</code>, <code>!du</code> (<code>30s</code>), <code>!sz</code> (<code>10MiB</code>), <code>!xb</code>, <code>!o</code>, timestamps, and custom tags.",
+        "zh": "原生支持整数、布尔、语义版本、IP 地址、时长 <code>30s</code>、容量 <code>10MiB</code>、十六进制字节、八进制权限与自定义标签。"
+      },
+      "href": "/docs/spec/"
+    },
+    {
+      "kicker": { "en": "7 Implementations", "zh": "7 语言一致实现" },
+      "title": { "en": "Cross-Language Conformance", "zh": "共享测试套件严格对齐" },
+      "body_html": {
+        "en": "Official libraries and shared <code>testdata/</code> suite across <strong>Xu</strong>, <strong>Rust</strong>, <strong>Go</strong>, <strong>C</strong> (ASan), <strong>Python</strong>, <strong>JS</strong>, and <strong>Java</strong>.",
+        "zh": "在 <strong>Xu</strong>、<strong>Rust</strong>、<strong>Go</strong>、<strong>C</strong>、<strong>Python</strong>、<strong>JavaScript</strong> 与 <strong>Java</strong> 间通过同一份一致性测试集。"
+      },
+      "href": "/sdks/"
+    }
+  ],
+  "quickstart": {
+    "title": { "en": "config.xun · Unquoted + Explicit !tag", "zh": "config.xun · 默认无引号 + 显式 !tag" },
+    "link": "/playground/",
+    "link_label": { "en": "Validate in Browser", "zh": "在浏览器演练场测试" },
+    "lang": "xun",
+    "lines": [
+      "server:",
+      "  host: localhost",
+      "  port: !n 8080",
+      "  bind: !ip ::1",
+      "  tls:",
+      "    cert: /etc/ssl/cert.pem",
+      "    mode: !o 755",
+      "",
+      "version: !ver 3.10",
+      "country: NO",
+      "timeout: !du 30s",
+      "limit: !sz 10MiB",
+      "color: !xb FF00AA"
+    ]
+  },
+  "bridge": {
+    "title": { "en": "Using XUN natively in Xu projects?", "zh": "在 Xu 工程中原生读写 .xun 配置文件？" },
+    "body": {
+      "en": "Explore Xu's #encoding/xun standard library API and module manifest (xu.xun) docs on xulang.org.",
+      "zh": "前往 xulang.org 查阅 #encoding/xun 标准库 API 以及 xu.xun 模块清单规范。"
+    },
+    "href": { "en": "https://xulang.org/api/encoding/xun/", "zh": "https://xulang.org/zh/api/encoding/xun/" },
+    "cta": { "en": "Open #encoding/xun API", "zh": "查阅 #encoding/xun API" }
+  },
+  "docs": [
+    { "slug": "spec", "source": "README.en.md", "source_zh": "README.md", "group": { "en": "Spec", "zh": "规范" }, "title": { "en": "XUN Language Specification", "zh": "XUN 语言规范全文" }, "summary": { "en": "Grammar, 20 built-in !tags, indentation, and error codes.", "zh": "完整语法、20 个内置 !tag 类型、缩进规则与错误码。" } },
+    { "slug": "docs-index", "source": "docs/README.md", "group": { "en": "Docs", "zh": "索引" }, "title": { "en": "RFC Index & Roadmap", "zh": "RFC 索引与演进路线" }, "summary": { "en": "Overview of XUN RFCs and conformance process.", "zh": "XUN 规范演进提案目录与一致性评审流程。" } },
+    { "slug": "rfc-0001", "source": "docs/RFC-0001-optional-end-block-delimiter.md", "group": { "en": "RFC", "zh": "提案" }, "title": { "en": "RFC-0001 Optional end Delimiter", "zh": "RFC-0001 可选 end 块闭合标记" }, "summary": { "en": "Optional explicit end / end <key> block closing.", "zh": "解决嵌套拷贝吞子节点问题的可选 end 块闭合标记。" } },
+    { "slug": "rfc-0002", "source": "docs/RFC-0002-inline-object-array-literals.md", "group": { "en": "RFC", "zh": "提案" }, "title": { "en": "RFC-0002 Inline Object/Array Literals", "zh": "RFC-0002 内联对象与数组字面量" }, "summary": { "en": "Compact {k: v} inline objects and typed array literals.", "zh": "支持紧凑 {k: v} 内联对象与类型化数组字面量。" } },
+    { "slug": "changelog", "source": "CHANGELOG.md", "group": { "en": "History", "zh": "变更" }, "title": { "en": "Changelog", "zh": "版本变更记录" }, "summary": { "en": "Release notes and cross-SDK milestones.", "zh": "各语言 SDK 发布历史与规范变更记录。" } }
+  ],
+  "pages": [
+    {
+      "slug": "sdks",
+      "title": { "en": "7 Official Language SDKs", "zh": "7 种语言官方实现" },
+      "summary": { "en": "Conformant XUN parsers & encoders across Xu, Rust, Go, C, Python, JavaScript, and Java.", "zh": "覆盖 Xu、Rust、Go、C、Python、JavaScript 与 Java 的官方一致实现。" },
+      "html": {
+        "en": "<h1>7 Official Language SDKs</h1><p class=\"xu-hero-lead\" style=\"margin:0 0 24px;max-width:none;\">All 7 implementations pass the shared <code>testdata/</code> conformance suite.</p><div class=\"table-scroll\"><table><thead><tr><th>Language</th><th>Directory</th><th>Package / Module</th><th>Run Conformance</th></tr></thead><tbody><tr><td><strong>Xu</strong></td><td><code>xu/</code></td><td><code>#encoding/xun</code></td><td><code>make test-xu</code></td></tr><tr><td><strong>Rust</strong></td><td><code>rust/</code></td><td><code>xun-rs</code></td><td><code>make test-rust</code></td></tr><tr><td><strong>Go</strong></td><td><code>go/</code></td><td><code>github.com/xulang-org/xun/go</code></td><td><code>make test-go</code></td></tr><tr><td><strong>C</strong></td><td><code>c/</code></td><td><code>libxun</code> (ASan tested)</td><td><code>make test-c test-c-asan</code></td></tr><tr><td><strong>Python</strong></td><td><code>python/</code></td><td><code>xun</code></td><td><code>make test-python</code></td></tr><tr><td><strong>JavaScript</strong></td><td><code>javascript/</code></td><td><code>@xulang-org/xun</code></td><td><code>make test-js</code></td></tr><tr><td><strong>Java</strong></td><td><code>java/</code></td><td><code>org.xulang.xun</code></td><td><code>make test-java</code></td></tr></tbody></table></div>",
+        "zh": "<h1>7 种语言官方实现矩阵</h1><p class=\"xu-hero-lead\" style=\"margin:0 0 24px;max-width:none;\">全部分发库均通过仓库共享的 <code>testdata/</code> 一致性测试集。</p><div class=\"table-scroll\"><table><thead><tr><th>语言</th><th>源码目录</th><th>包 / 模块名</th><th>一致性测试</th></tr></thead><tbody><tr><td><strong>Xu</strong></td><td><code>xu/</code></td><td><code>#encoding/xun</code></td><td><code>make test-xu</code></td></tr><tr><td><strong>Rust</strong></td><td><code>rust/</code></td><td><code>xun-rs</code></td><td><code>make test-rust</code></td></tr><tr><td><strong>Go</strong></td><td><code>go/</code></td><td><code>github.com/xulang-org/xun/go</code></td><td><code>make test-go</code></td></tr><tr><td><strong>C</strong></td><td><code>c/</code></td><td><code>libxun</code> (带 ASan 验证)</td><td><code>make test-c test-c-asan</code></td></tr><tr><td><strong>Python</strong></td><td><code>python/</code></td><td><code>xun</code></td><td><code>make test-python</code></td></tr><tr><td><strong>JavaScript</strong></td><td><code>javascript/</code></td><td><code>@xulang-org/xun</code></td><td><code>make test-js</code></td></tr><tr><td><strong>Java</strong></td><td><code>java/</code></td><td><code>org.xulang.xun</code></td><td><code>make test-java</code></td></tr></tbody></table></div>"
+      }
+    },
+    {
+      "slug": "playground",
+      "title": { "en": "XUN Live Validator", "zh": "XUN 在线校验器" },
+      "summary": { "en": "Validate .xun syntax, indentation, and !tags live in your browser.", "zh": "在浏览器本地实时校验 .xun 语法、缩进、!tag 类型并导出 JSON。" },
+      "playground": "xun"
+    }
+  ]
+}

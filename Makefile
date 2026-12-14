@@ -35,3 +35,9 @@ clean:
 	$(MAKE) -C xu clean
 	rm -rf rust/target
 	find python \( -name '__pycache__' -o -name '.pytest_cache' -o -name '*.egg-info' \) -exec rm -rf {} +
+
+.PHONY: site site-serve
+site:
+	python3 ../xulang-org/site-kit/build.py --repo . --output site/dist
+site-serve: site
+	python3 -m http.server 8090 --bind 127.0.0.1 --directory site/dist
