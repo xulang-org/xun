@@ -40,7 +40,7 @@
     "type": "xun_compare",
     "cases": [
       {
-        "label": { "en": "Norway 陷阱", "zh": "Norway 陷阱" },
+        "label": { "en": "Norway Problem", "zh": "Norway 陷阱" },
         "yaml_badge": { "en": "Coerced to Bool!", "zh": "被暗转成布尔值!" },
         "yaml_code": "region: NO\nenabled: yes\ncode: on",
         "yaml_out": { "en": "{ region: false, enabled: true, code: true }", "zh": "{ region: false, enabled: true, code: true }" },
@@ -49,7 +49,7 @@
         "xun_out": { "en": "{ region: \"NO\", enabled: true, code: \"on\" }", "zh": "{ region: \"NO\", enabled: true, code: \"on\" }" }
       },
       {
-        "label": { "en": "版本号精度", "zh": "版本号精度" },
+        "label": { "en": "Version Precision", "zh": "版本号精度" },
         "yaml_badge": { "en": "Trailing Zero Lost!", "zh": "末尾零被截断!" },
         "yaml_code": "python: 3.10\noct_mode: 0755\nhex_id: 12e4",
         "yaml_out": { "en": "{ python: 3.1, oct_mode: 755, hex_id: 120000 }", "zh": "{ python: 3.1, oct_mode: 755, hex_id: 120000 }" },
@@ -58,7 +58,7 @@
         "xun_out": { "en": "{ python: SemVer(3.10), oct_mode: 0o755, hex_id: \"12e4\" }", "zh": "{ python: SemVer(3.10), oct_mode: 0o755, hex_id: \"12e4\" }" }
       },
       {
-        "label": { "en": "领域单位标签", "zh": "领域单位标签" },
+        "label": { "en": "Domain Unit Tags", "zh": "领域单位标签" },
         "yaml_badge": { "en": "Untyped Strings", "zh": "无类型纯文本" },
         "yaml_code": "bind: \"::1\"\ntimeout: \"30s\"\nlimit: \"10MiB\"\nmask: \"FF00AA\"",
         "yaml_out": { "en": "App must manually validate & parse all 4 fields", "zh": "应用代码需手写 4 套解析与校验" },
@@ -67,7 +67,7 @@
         "xun_out": { "en": "IPv6(::1) · Duration(30s) · Size(10MiB) · Bytes", "zh": "IPv6(::1) · 时长(30s) · 容量(10MiB) · 字节" }
       },
       {
-        "label": { "en": "块闭合标记", "zh": "块闭合标记" },
+        "label": { "en": "Block Delimiters", "zh": "块闭合标记" },
         "yaml_badge": { "en": "Indentation Drift", "zh": "缩进错位静音吞并" },
         "yaml_code": "server:\n  port: 8080\nfeatures:\n    flag: true",
         "yaml_out": { "en": "Nested tab/4-space paste silently corrupts parent structure", "zh": "Tab 或 4 空格粘贴破坏父子层级" },
@@ -147,10 +147,10 @@
   },
   "docs": [
     { "slug": "spec", "source": "README.en.md", "source_zh": "README.md", "group": { "en": "Spec", "zh": "规范" }, "title": { "en": "XUN Language Specification", "zh": "XUN 语言规范全文" }, "summary": { "en": "Grammar, 20 built-in !tags, indentation, and error codes.", "zh": "完整语法、20 个内置 !tag 类型、缩进规则与错误码。" } },
-    { "slug": "docs-index", "source": "docs/README.md", "group": { "en": "Docs", "zh": "索引" }, "title": { "en": "RFC Index & Roadmap", "zh": "RFC 索引与演进路线" }, "summary": { "en": "Overview of XUN RFCs and conformance process.", "zh": "XUN 规范演进提案目录与一致性评审流程。" } },
-    { "slug": "rfc-0001", "source": "docs/RFC-0001-optional-end-block-delimiter.md", "group": { "en": "RFC", "zh": "提案" }, "title": { "en": "RFC-0001 Optional end Delimiter", "zh": "RFC-0001 可选 end 块闭合标记" }, "summary": { "en": "Optional explicit end / end <key> block closing.", "zh": "解决嵌套拷贝吞子节点问题的可选 end 块闭合标记。" } },
-    { "slug": "rfc-0002", "source": "docs/RFC-0002-inline-object-array-literals.md", "group": { "en": "RFC", "zh": "提案" }, "title": { "en": "RFC-0002 Inline Object/Array Literals", "zh": "RFC-0002 内联对象与数组字面量" }, "summary": { "en": "Compact {k: v} inline objects and typed array literals.", "zh": "支持紧凑 {k: v} 内联对象与类型化数组字面量。" } },
-    { "slug": "changelog", "source": "CHANGELOG.md", "group": { "en": "History", "zh": "变更" }, "title": { "en": "Changelog", "zh": "版本变更记录" }, "summary": { "en": "Release notes and cross-SDK milestones.", "zh": "各语言 SDK 发布历史与规范变更记录。" } }
+    { "slug": "docs-index", "source": "docs/README.en.md", "source_zh": "docs/README.md", "group": { "en": "Docs", "zh": "索引" }, "title": { "en": "RFC Index & Roadmap", "zh": "RFC 索引与演进路线" }, "summary": { "en": "Overview of XUN RFCs and conformance process.", "zh": "XUN 规范演进提案目录与一致性评审流程。" } },
+    { "slug": "rfc-0001", "source": "docs/RFC-0001-optional-end-block-delimiter.en.md", "source_zh": "docs/RFC-0001-optional-end-block-delimiter.md", "group": { "en": "RFC", "zh": "提案" }, "title": { "en": "RFC-0001 Optional end Delimiter", "zh": "RFC-0001 可选 end 块闭合标记" }, "summary": { "en": "Optional explicit end / end <key> block closing.", "zh": "解决嵌套拷贝吞子节点问题的可选 end 块闭合标记。" } },
+    { "slug": "rfc-0002", "source": "docs/RFC-0002-inline-object-array-literals.en.md", "source_zh": "docs/RFC-0002-inline-object-array-literals.md", "group": { "en": "RFC", "zh": "提案" }, "title": { "en": "RFC-0002 Inline Object/Array Literals", "zh": "RFC-0002 内联对象与数组字面量" }, "summary": { "en": "Compact {k: v} inline objects and typed array literals.", "zh": "支持紧凑 {k: v} 内联对象与类型化数组字面量。" } },
+    { "slug": "changelog", "source": "CHANGELOG.en.md", "source_zh": "CHANGELOG.md", "group": { "en": "History", "zh": "变更" }, "title": { "en": "Changelog", "zh": "版本变更记录" }, "summary": { "en": "Release notes and cross-SDK milestones.", "zh": "各语言 SDK 发布历史与规范变更记录。" } }
   ],
   "pages": [
     {
