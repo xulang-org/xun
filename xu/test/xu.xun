@@ -1,0 +1,4 @@
+module: xun_test
+version: !ver 0.2.0
+require:
+  "github.com/xulang-org/xun/xu": file:..

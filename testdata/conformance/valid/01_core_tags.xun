@@ -1,0 +1,30 @@
+str_plain: hello world
+str_special: !s !not_a_tag
+str_num: !s 8080
+str_empty:
+num_int: !i 42
+num_gen: !n 1_000
+num_float: !f 3.14159
+num_hex: !x DEAD_BEEF
+num_oct: !o 755
+flag_t: !b true
+flag_f: !b false
+date_v: !d 2026-08-14
+time_v: !t 16:54:00.123
+dt_v: !dt 2026-08-14T16:54:00+08:00
+tz_v: !tz Asia/Shanghai
+dur_v: !du 1d2h30m15s
+dur_ms: !du 500ms
+sz_v: !sz 10GiB
+sz_pb: !sz 2PB
+sz_pib: !sz 1PiB
+unix_v: !unix 1700000000
+ver_v: !ver 3.10.1
+uuid_v: !uuid 12345678-1234-5678-1234-567812345678
+ip4_v: !ip 127.0.0.1
+ip6_v: !ip ::1
+bytes_v: !xb FF00AA
+b64_v: !b64 SGVsbG8=
+char_v: !c A
+char_cp: !c U+4E2D
+custom_v: !sql SELECT * FROM users
