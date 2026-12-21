@@ -3,7 +3,7 @@
   "name": "@xulang-org/xun",
   "version": "0.1.5",
   "description": "XUN (X Unquoted Notation) parser and encoder",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "keywords": ["xun", "config", "parser", "unquoted"],
   "homepage": "https://github.com/xulang-org/xun",
   "bugs": {
