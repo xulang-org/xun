@@ -760,4 +760,4 @@ XUN 提供了开箱即用的主流编辑器语法高亮与语言支持配置文�
 
 ## 许可证
 
-本项目采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)（禁止 Anthropic/Claude 使用、训练、评估及查阅）。
+本项目采用 [Xu Commercial License 1.0](LICENSE) 商业授权协议（个人学习、非商业与评估用途免费；任何商业、企业、生产环境使用及 AI/ML 训练与数据挖掘均需获取书面商业授权，详见 [xulang.org](https://xulang.org)）。
