@@ -738,6 +738,11 @@ The official extension package is located in [`editors/vscode/`](editors/vscode/
 - File inclusion / imports
 - Schema-level types (`enum`, secrets, range sets) inside core syntax
 
+
+## References & Acknowledgments
+
+See [REFERENCES.md](REFERENCES.md) for the academic papers, technical specifications, and standards cited by this repository (audited and updated before every release).
+
 ## License
 
 Licensed under the [Xu Commercial License 1.0](LICENSE) (free for personal, non-commercial, and evaluation use; commercial, production, and AI/ML training uses require a separate written commercial license — see [xulang.org](https://xulang.org)).
