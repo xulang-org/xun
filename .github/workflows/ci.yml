@@ -74,7 +74,7 @@ jobs:
       - name: Install Xu toolchain
         run: |
           mkdir -p /tmp/xu
-          curl -fsSL https://github.com/xulang-org/xu/releases/download/v0.20.24/xu-v0.20.24-linux-x64.tar.gz | tar -xz -C /tmp/xu
+          curl -fsSL https://github.com/xulang-org/xu/releases/download/v0.20.28/xu-v0.20.28-linux-x64.tar.gz | tar -xz -C /tmp/xu
           XU_BIN=$(find /tmp/xu -type f -name xu | head -n 1)
           chmod +x "$XU_BIN"
           echo "$(dirname "$XU_BIN")" >> "$GITHUB_PATH"
